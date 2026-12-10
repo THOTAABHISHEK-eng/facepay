@@ -120,7 +120,7 @@ export default function MerchantDashboard() {
             </p>
           </div>
           <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-sm text-emerald-400">
-            {profile?.face_enrolled ? 'Face Enrolled' : 'Active Merchant'}
+            Active Merchant
           </span>
         </div>
 

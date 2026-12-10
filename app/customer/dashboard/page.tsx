@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createBrowserSupa, type Profile, type TransactionSummary, type Wallet } from '@/lib/supabase';
+import FaceScanner from '@/components/FaceScanner';
 
 type FaceMatch = {
   user_id: string;
@@ -24,10 +25,6 @@ type LedgerEntry = {
   created_at: string;
 };
 
-function makeBasisEmbedding(activeIndex: number): number[] {
-  return Array.from({ length: 128 }, (_, i) => (i === activeIndex ? 1.0 : 0.0));
-}
-
 export default function CustomerDashboard() {
   const router = useRouter();
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -43,6 +40,7 @@ export default function CustomerDashboard() {
   const [sending, setSending] = useState(false);
 
   const [faceMatches, setFaceMatches] = useState<FaceMatch[]>([]);
+  const [faceMatchConfidence, setFaceMatchConfidence] = useState<number | null>(null);
   const [matchingFace, setMatchingFace] = useState(false);
 
   const loadDashboard = useCallback(async () => {
@@ -55,7 +53,7 @@ export default function CustomerDashboard() {
       } = await supabase.auth.getUser();
 
       if (!user) {
-        router.push('/customer/login');
+        router.push('/login');
         return;
       }
 
@@ -114,6 +112,7 @@ export default function CustomerDashboard() {
         recipient_facepay_id: recipientFacepayId.trim(),
         amount: parsedAmount,
         idempotency_key: idempotencyKey,
+        face_match_confidence: faceMatchConfidence,
       });
 
       if (rpcError) throw rpcError;
@@ -125,6 +124,7 @@ export default function CustomerDashboard() {
         `Sent ${data.amount} FPC to ${data.recipient_facepay_id}. New balance: ${data.sender_balance} FPC.`
       );
       setAmount('');
+      setFaceMatchConfidence(null);
       await loadDashboard();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Transfer failed.');
@@ -133,30 +133,31 @@ export default function CustomerDashboard() {
     }
   };
 
-  const handleDemoFaceScan = async (basisIndex: number) => {
+  const handleFaceScan = async (embedding: number[]) => {
     setMatchingFace(true);
     setError(null);
     setStatusMsg(null);
     try {
       const supabase = createBrowserSupa();
-      const embedding = makeBasisEmbedding(basisIndex);
       const { data, error: rpcError } = await supabase.rpc('match_face_embedding', {
         p_embedding: embedding,
-        p_threshold: 0.65,
+        p_threshold: 0.6,
         p_limit: 3,
       });
 
       if (rpcError) throw rpcError;
-      const matches = (data || []) as FaceMatch[];
+      const matches = ((data || []) as FaceMatch[]).filter((m) => m.user_id !== profile?.id);
       setFaceMatches(matches);
 
       if (matches.length > 0) {
         setRecipientFacepayId(matches[0].facepay_id);
+        setFaceMatchConfidence(matches[0].similarity);
         setStatusMsg(
-          `Face recognized: ${matches[0].business_name || matches[0].full_name} (${matches[0].facepay_id}) — ${(matches[0].similarity * 100).toFixed(0)}% match.`
+          `Face recognized: ${matches[0].full_name} (${matches[0].facepay_id}) — ${(matches[0].similarity * 100).toFixed(0)}% match.`
         );
       } else {
-        setStatusMsg('No matching face found above threshold.');
+        setFaceMatchConfidence(null);
+        setStatusMsg('No matching customer face found.');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Face matching failed.');
@@ -165,30 +166,10 @@ export default function CustomerDashboard() {
     }
   };
 
-  const handleEnrollDemoFace = async () => {
-    setError(null);
-    setStatusMsg(null);
-    try {
-      const supabase = createBrowserSupa();
-      const randomAxis = Math.floor(Math.random() * 120) + 6;
-      const { data, error: rpcError } = await supabase.rpc('enroll_face', {
-        p_embedding: makeBasisEmbedding(randomAxis),
-        p_model_version: 1,
-        p_sample_count: 3,
-      });
-      if (rpcError) throw rpcError;
-      if (data?.status !== 'success') throw new Error(data?.message || 'Enrollment failed.');
-      setStatusMsg('Face embedding enrolled successfully.');
-      await loadDashboard();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Face enrollment failed.');
-    }
-  };
-
   const handleSignOut = async () => {
     const supabase = createBrowserSupa();
     await supabase.auth.signOut();
-    router.push('/customer/login');
+    router.push('/login');
   };
 
   if (loading) {
@@ -243,12 +224,12 @@ export default function CustomerDashboard() {
             <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-4 py-2 text-sm text-cyan-300">
               {profile?.face_enrolled ? 'Face Enrolled' : 'Face Not Enrolled'}
             </span>
-            <button
-              onClick={handleEnrollDemoFace}
-              className="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:bg-slate-800"
+            <Link
+              href="/enroll-face?mode=update"
+              className="rounded-lg border border-slate-700 px-4 py-2 text-sm font-semibold hover:border-cyan-500 hover:text-cyan-400"
             >
-              Enroll Demo Face
-            </button>
+              {profile?.face_enrolled ? 'Update Face' : 'Register Face'}
+            </Link>
           </div>
         </div>
 
@@ -285,7 +266,7 @@ export default function CustomerDashboard() {
           >
             <h2 className="text-xl font-bold">Send FPC</h2>
             <p className="text-sm text-slate-400">
-              Send FacePay Coins by FacePay ID (or use Face Recognition on the right to auto-fill).
+              Enter a FacePay ID (customer or merchant) or scan a customer&apos;s face to auto-fill.
             </p>
 
             <div>
@@ -293,7 +274,10 @@ export default function CustomerDashboard() {
               <input
                 required
                 value={recipientFacepayId}
-                onChange={(e) => setRecipientFacepayId(e.target.value)}
+                onChange={(e) => {
+                  setRecipientFacepayId(e.target.value);
+                  setFaceMatchConfidence(null);
+                }}
                 placeholder="Recipient FacePay ID"
                 className="w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-3 text-white placeholder-slate-500"
               />
@@ -325,42 +309,35 @@ export default function CustomerDashboard() {
           <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
             <h2 className="text-xl font-bold">Recognize Recipient by Face</h2>
             <p className="text-sm text-slate-400">
-              Simulate a face scan using the seeded 128-dim embeddings in <code>face_enrollments</code>.
+              Scan the recipient&apos;s face with your camera to look up their FacePay account.
             </p>
-            <div className="grid grid-cols-2 gap-3">
-              {[
-                { label: 'Scan Bob', axis: 1 },
-                { label: 'Scan Charlie', axis: 2 },
-                { label: 'Scan Brew & Bean', axis: 3 },
-                { label: 'Scan PageTurner', axis: 4 },
-              ].map((item) => (
-                <button
-                  key={item.axis}
-                  type="button"
-                  disabled={matchingFace}
-                  onClick={() => handleDemoFaceScan(item.axis)}
-                  className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-3 text-sm font-medium hover:border-cyan-500 disabled:opacity-50"
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
+
+            <FaceScanner
+              disabled={matchingFace}
+              buttonLabel={matchingFace ? 'Matching...' : 'Scan Recipient Face'}
+              onCapture={handleFaceScan}
+            />
 
             {faceMatches.length > 0 && (
               <div className="mt-4 space-y-2">
                 {faceMatches.map((m) => (
-                  <div
+                  <button
                     key={m.user_id}
-                    className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950 px-4 py-3 text-sm"
+                    type="button"
+                    onClick={() => {
+                      setRecipientFacepayId(m.facepay_id);
+                      setFaceMatchConfidence(m.similarity);
+                    }}
+                    className="flex w-full items-center justify-between rounded-lg border border-slate-800 bg-slate-950 px-4 py-3 text-left text-sm hover:border-cyan-500"
                   >
                     <div>
-                      <p className="font-semibold">{m.business_name || m.full_name}</p>
+                      <p className="font-semibold">{m.full_name}</p>
                       <p className="font-mono text-xs text-cyan-400">{m.facepay_id}</p>
                     </div>
                     <span className="text-xs text-emerald-400">
                       {(m.similarity * 100).toFixed(1)}% match
                     </span>
-                  </div>
+                  </button>
                 ))}
               </div>
             )}

@@ -29,7 +29,7 @@ export default function UnifiedLogin() {
 
       const { data: profile, error: profileError } = await supabase
         .from('profiles')
-        .select('role')
+        .select('role, face_enrolled')
         .eq('id', data.user.id)
         .single();
 
@@ -39,7 +39,7 @@ export default function UnifiedLogin() {
       }
 
       if (profile.role === 'customer') {
-        router.push('/customer/dashboard');
+        router.push(profile.face_enrolled ? '/customer/dashboard' : '/enroll-face');
       } else if (profile.role === 'merchant') {
         router.push('/merchant/dashboard');
       } else if (profile.role === 'admin') {
