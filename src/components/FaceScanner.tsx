@@ -7,6 +7,7 @@ type FaceScannerProps = {
   buttonLabel?: string;
   autoStart?: boolean;
   disabled?: boolean;
+  samples?: number;
 };
 
 function normalizeVector(vec: Float32Array): number[] {
@@ -23,6 +24,7 @@ export default function FaceScanner({
   buttonLabel = 'Scan Face',
   autoStart = false,
   disabled = false,
+  samples = 1,
 }: FaceScannerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -107,19 +109,31 @@ export default function FaceScanner({
 
     try {
       const faceapi = faceApiRef.current;
-      const detection = await faceapi
-        .detectSingleFace(
-          videoRef.current,
-          new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 })
-        )
-        .withFaceLandmarks()
-        .withFaceDescriptor();
+      const count = Math.max(1, samples);
+      const sum = new Float32Array(128);
 
-      if (!detection) {
-        throw new Error('No face detected. Center your face in good lighting and try again.');
+      for (let s = 0; s < count; s++) {
+        if (s > 0) {
+          await new Promise((r) => setTimeout(r, 150));
+        }
+        const detection = await faceapi
+          .detectSingleFace(
+            videoRef.current,
+            new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 })
+          )
+          .withFaceLandmarks()
+          .withFaceDescriptor();
+
+        if (!detection) {
+          throw new Error('No face detected. Center your face in good lighting and try again.');
+        }
+
+        for (let i = 0; i < 128; i++) {
+          sum[i] += detection.descriptor[i];
+        }
       }
 
-      const embedding = normalizeVector(detection.descriptor);
+      const embedding = normalizeVector(sum);
       await onCapture(embedding);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Face scan failed.');

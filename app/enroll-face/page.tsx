@@ -63,7 +63,7 @@ function EnrollFaceContent() {
       const { data, error: rpcError } = await supabase.rpc('enroll_face', {
         p_embedding: embedding,
         p_model_version: 1,
-        p_sample_count: 1,
+        p_sample_count: 3,
       });
 
       if (rpcError) throw rpcError;
@@ -117,6 +117,7 @@ function EnrollFaceContent() {
 
         <FaceScanner
           autoStart
+          samples={3}
           disabled={saving}
           buttonLabel={saving ? 'Saving...' : isUpdate ? 'Capture & Update Face' : 'Capture & Register Face'}
           onCapture={handleCapture}

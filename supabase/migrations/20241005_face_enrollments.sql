@@ -77,7 +77,7 @@ $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
 -- Recognize a user by face embedding (cosine similarity) and return their account info for payment
 CREATE OR REPLACE FUNCTION public.match_face_embedding(
   p_embedding DOUBLE PRECISION[],
-  p_threshold DOUBLE PRECISION DEFAULT 0.885,
+  p_threshold DOUBLE PRECISION DEFAULT 0.92,
   p_limit INTEGER DEFAULT 5
 )
 RETURNS TABLE (
@@ -140,7 +140,7 @@ GRANT EXECUTE ON FUNCTION public.match_face_embedding(DOUBLE PRECISION[], DOUBLE
 
 CREATE OR REPLACE FUNCTION public.verify_my_face(
   p_embedding DOUBLE PRECISION[],
-  p_threshold DOUBLE PRECISION DEFAULT 0.885
+  p_threshold DOUBLE PRECISION DEFAULT 0.92
 )
 RETURNS JSONB AS $$
 DECLARE

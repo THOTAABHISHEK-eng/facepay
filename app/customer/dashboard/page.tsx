@@ -180,12 +180,13 @@ export default function CustomerDashboard() {
       const supabase = createBrowserSupa();
       const { data: verifyData, error: verifyError } = await supabase.rpc('verify_my_face', {
         p_embedding: embedding,
-        p_threshold: 0.885,
+        p_threshold: 0.92,
       });
 
       if (verifyError) throw verifyError;
 
       if (!verifyData?.matched) {
+        const pct = (Number(verifyData?.similarity ?? 0) * 100).toFixed(1);
         const nextAttempts = approvalAttempts + 1;
         if (nextAttempts >= 3) {
           const until = Date.now() + 5 * 60 * 1000;
@@ -193,10 +194,10 @@ export default function CustomerDashboard() {
           setApprovalAttempts(0);
           localStorage.setItem(`facepay_cooldown_${profile.id}`, String(until));
           setPendingPayment(null);
-          throw new Error('Face does not match. 3 failed attempts — 5 minute cooldown started.');
+          throw new Error(`Face does not match (${pct}%). 3 failed attempts — 5 minute cooldown started.`);
         }
         setApprovalAttempts(nextAttempts);
-        throw new Error(`Face does not match (${3 - nextAttempts} attempt${3 - nextAttempts === 1 ? '' : 's'} left).`);
+        throw new Error(`Face does not match (${pct}% — ${3 - nextAttempts} attempt${3 - nextAttempts === 1 ? '' : 's'} left).`);
       }
 
       setApprovalAttempts(0);
@@ -239,7 +240,7 @@ export default function CustomerDashboard() {
       const supabase = createBrowserSupa();
       const { data, error: rpcError } = await supabase.rpc('match_face_embedding', {
         p_embedding: embedding,
-        p_threshold: 0.885,
+        p_threshold: 0.92,
         p_limit: 3,
       });
 
