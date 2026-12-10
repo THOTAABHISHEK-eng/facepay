@@ -178,16 +178,14 @@ export default function CustomerDashboard() {
 
     try {
       const supabase = createBrowserSupa();
-      const { data: matchData, error: matchError } = await supabase.rpc('match_face_embedding', {
+      const { data: verifyData, error: verifyError } = await supabase.rpc('verify_my_face', {
         p_embedding: embedding,
-        p_threshold: 0.6,
-        p_limit: 1,
+        p_threshold: 0.885,
       });
 
-      if (matchError) throw matchError;
-      const matches = (matchData || []) as FaceMatch[];
+      if (verifyError) throw verifyError;
 
-      if (matches.length === 0 || matches[0].user_id !== profile.id) {
+      if (!verifyData?.matched) {
         const nextAttempts = approvalAttempts + 1;
         if (nextAttempts >= 3) {
           const until = Date.now() + 5 * 60 * 1000;
@@ -202,13 +200,14 @@ export default function CustomerDashboard() {
       }
 
       setApprovalAttempts(0);
+      const similarity = Number(verifyData.similarity ?? 1);
 
       const idempotencyKey = crypto.randomUUID();
       const { data, error: rpcError } = await supabase.rpc('transfer_fpc', {
         recipient_facepay_id: pendingPayment.recipientId,
         amount: pendingPayment.amount,
         idempotency_key: idempotencyKey,
-        face_match_confidence: faceMatchConfidence ?? matches[0].similarity,
+        face_match_confidence: faceMatchConfidence ?? similarity,
       });
 
       if (rpcError) throw rpcError;
@@ -217,7 +216,7 @@ export default function CustomerDashboard() {
       }
 
       setStatusMsg(
-        `Approved by face (${(matches[0].similarity * 100).toFixed(0)}% match). Sent ${data.amount} FPC to ${data.recipient_facepay_id}. New balance: ${data.sender_balance} FPC.`
+        `Approved by face (${(similarity * 100).toFixed(0)}% match). Sent ${data.amount} FPC to ${data.recipient_facepay_id}. New balance: ${data.sender_balance} FPC.`
       );
       setPendingPayment(null);
       setRecipientFacepayId('FP-');
@@ -240,7 +239,7 @@ export default function CustomerDashboard() {
       const supabase = createBrowserSupa();
       const { data, error: rpcError } = await supabase.rpc('match_face_embedding', {
         p_embedding: embedding,
-        p_threshold: 0.6,
+        p_threshold: 0.885,
         p_limit: 3,
       });
 
@@ -531,6 +530,11 @@ export default function CustomerDashboard() {
               <span className="font-mono text-white">{pendingPayment.recipientId}</span>. Scan your
               own face to authorize this transfer.
             </p>
+            {error && (
+              <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300">
+                {error}
+              </div>
+            )}
             <FaceScanner
               autoStart
               disabled={approvingFace}
