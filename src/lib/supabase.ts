@@ -25,6 +25,10 @@ export type Profile = {
   email: string | null;
   phone: string | null;
   role: 'customer' | 'merchant' | 'admin';
+  business_name: string | null;
+  business_category: string | null;
+  merchant_id: string | null;
+  facepay_id: string | null;
   face_enrolled: boolean;
   face_model_version: number;
   created_at: string;
