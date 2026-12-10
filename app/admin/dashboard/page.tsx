@@ -55,7 +55,7 @@ export default function AdminDashboard() {
         "") ||
       (user.email?.toLowerCase() || "").includes(search.toLowerCase());
 
-    const matchesFilter = filter === "All" || user.role === filter;
+    const matchesFilter = filter === "All" || user.role.toLowerCase() === filter.toLowerCase();
     return matchesSearch && matchesFilter;
   });
 
@@ -88,9 +88,14 @@ export default function AdminDashboard() {
     verifyAdmin();
   }, []);
 
+  const userNameMap = new Map(
+    users.map((u) => [u.id, u.business_name || u.full_name || u.email || u.id])
+  );
+
   interface Profile {
   id: string;
   full_name: string | null;
+  business_name?: string | null;
   email: string | null;
   phone: string | null;
   role: "customer" | "merchant" | "admin";
@@ -252,8 +257,8 @@ return (
               <thead className="bg-[#080f1e] text-slate-400">
                 <tr>
                   <th className="px-6 py-4">Transaction ID</th>
-                  <th className="px-6 py-4">Sender ID</th>
-                  <th className="px-6 py-4">Recipient ID</th>
+                  <th className="px-6 py-4">Sender</th>
+                  <th className="px-6 py-4">Recipient</th>
                   <th className="px-6 py-4">Amount</th>
                   <th className="px-6 py-4">Status</th>
                   <th className="px-6 py-4">Date</th>
@@ -267,10 +272,10 @@ return (
                         {tx.id}
                       </td>
                       <td className="px-6 py-4 text-slate-300">
-                        {tx.from_user_id || "N/A"}
+                        {tx.from_user_id ? (userNameMap.get(tx.from_user_id) || tx.from_user_id) : "System"}
                       </td>
                       <td className="px-6 py-4 text-slate-300">
-                        {tx.to_user_id || "N/A"}
+                        {tx.to_user_id ? (userNameMap.get(tx.to_user_id) || tx.to_user_id) : "N/A"}
                       </td>
                       <td className="px-6 py-4 font-bold">
                         {tx.amount} FPC

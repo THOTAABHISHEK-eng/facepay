@@ -91,7 +91,7 @@ BEGIN
   ON CONFLICT (id) DO NOTHING;
 
   INSERT INTO public.wallets (user_id, total_earned, total_spent)
-  VALUES (NEW.id, 0, 0)
+  VALUES (NEW.id, 1000, 0)
   ON CONFLICT (user_id) DO NOTHING;
 
   RETURN NEW;

@@ -294,7 +294,7 @@ export default function CustomerDashboard() {
                 required
                 value={recipientFacepayId}
                 onChange={(e) => setRecipientFacepayId(e.target.value)}
-                placeholder="e.g. FP-BOB00002 or FP-COFFEE01"
+                placeholder="Recipient FacePay ID"
                 className="w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-3 text-white placeholder-slate-500"
               />
             </div>
@@ -308,7 +308,7 @@ export default function CustomerDashboard() {
                 step={1}
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
-                placeholder="50"
+                placeholder="Amount"
                 className="w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-3 text-white placeholder-slate-500"
               />
             </div>
