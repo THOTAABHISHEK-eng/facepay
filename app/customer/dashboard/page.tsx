@@ -35,9 +35,15 @@ export default function CustomerDashboard() {
   const [error, setError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
-  const [recipientFacepayId, setRecipientFacepayId] = useState('');
+  const [recipientFacepayId, setRecipientFacepayId] = useState('FP-');
   const [amount, setAmount] = useState('');
   const [sending, setSending] = useState(false);
+
+  const [pendingPayment, setPendingPayment] = useState<{
+    recipientId: string;
+    amount: number;
+  } | null>(null);
+  const [approvingFace, setApprovingFace] = useState(false);
 
   const [faceMatches, setFaceMatches] = useState<FaceMatch[]>([]);
   const [faceMatchConfidence, setFaceMatchConfidence] = useState<number | null>(null);
@@ -93,26 +99,59 @@ export default function CustomerDashboard() {
     loadDashboard();
   }, [loadDashboard]);
 
-  const handleTransfer = async (e: React.FormEvent<HTMLFormElement>) => {
+  const handleTransfer = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    setError(null);
+    setStatusMsg(null);
+
+    if (!profile?.face_enrolled) {
+      setError('You must register your face before approving payments. Click "Register Face" above.');
+      return;
+    }
+
+    const trimmedId = recipientFacepayId.trim().toUpperCase();
+    if (!trimmedId || trimmedId === 'FP-' || trimmedId.length <= 3) {
+      setError('Enter a valid recipient FacePay ID (e.g. FP-XXXXXXXX).');
+      return;
+    }
+
+    const parsedAmount = Number.parseInt(amount, 10);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      setError('Enter a valid positive integer amount.');
+      return;
+    }
+
+    setPendingPayment({ recipientId: trimmedId, amount: parsedAmount });
+  };
+
+  const handleApprovePaymentWithFace = async (embedding: number[]) => {
+    if (!pendingPayment || !profile) return;
+    setApprovingFace(true);
     setSending(true);
     setError(null);
     setStatusMsg(null);
 
     try {
-      const parsedAmount = Number.parseInt(amount, 10);
-      if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-        throw new Error('Enter a valid positive integer amount.');
+      const supabase = createBrowserSupa();
+      const { data: matchData, error: matchError } = await supabase.rpc('match_face_embedding', {
+        p_embedding: embedding,
+        p_threshold: 0.6,
+        p_limit: 1,
+      });
+
+      if (matchError) throw matchError;
+      const matches = (matchData || []) as FaceMatch[];
+
+      if (matches.length === 0 || matches[0].user_id !== profile.id) {
+        throw new Error('Face approval failed: scanned face does not match your account.');
       }
 
-      const supabase = createBrowserSupa();
       const idempotencyKey = crypto.randomUUID();
-
       const { data, error: rpcError } = await supabase.rpc('transfer_fpc', {
-        recipient_facepay_id: recipientFacepayId.trim(),
-        amount: parsedAmount,
+        recipient_facepay_id: pendingPayment.recipientId,
+        amount: pendingPayment.amount,
         idempotency_key: idempotencyKey,
-        face_match_confidence: faceMatchConfidence,
+        face_match_confidence: faceMatchConfidence ?? matches[0].similarity,
       });
 
       if (rpcError) throw rpcError;
@@ -121,14 +160,17 @@ export default function CustomerDashboard() {
       }
 
       setStatusMsg(
-        `Sent ${data.amount} FPC to ${data.recipient_facepay_id}. New balance: ${data.sender_balance} FPC.`
+        `Approved by face (${(matches[0].similarity * 100).toFixed(0)}% match). Sent ${data.amount} FPC to ${data.recipient_facepay_id}. New balance: ${data.sender_balance} FPC.`
       );
+      setPendingPayment(null);
+      setRecipientFacepayId('FP-');
       setAmount('');
       setFaceMatchConfidence(null);
       await loadDashboard();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Transfer failed.');
+      setError(err instanceof Error ? err.message : 'Face approval failed.');
     } finally {
+      setApprovingFace(false);
       setSending(false);
     }
   };
@@ -275,11 +317,15 @@ export default function CustomerDashboard() {
                 required
                 value={recipientFacepayId}
                 onChange={(e) => {
-                  setRecipientFacepayId(e.target.value);
+                  const raw = e.target.value.toUpperCase();
+                  const normalized = raw.startsWith('FP-')
+                    ? raw
+                    : 'FP-' + raw.replace(/^FP-?/i, '');
+                  setRecipientFacepayId(normalized);
                   setFaceMatchConfidence(null);
                 }}
-                placeholder="Recipient FacePay ID"
-                className="w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-3 text-white placeholder-slate-500"
+                placeholder="FP-XXXXXXXX"
+                className="w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-3 font-mono text-white placeholder-slate-500"
               />
             </div>
 
@@ -302,7 +348,7 @@ export default function CustomerDashboard() {
               disabled={sending}
               className="w-full rounded-lg bg-cyan-500 py-3 font-bold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-50"
             >
-              {sending ? 'Sending...' : 'Send FPC'}
+              {sending ? 'Processing...' : 'Review & Approve with Face'}
             </button>
           </form>
 
@@ -404,6 +450,35 @@ export default function CustomerDashboard() {
           </div>
         </section>
       </div>
+
+      {pendingPayment && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xl font-bold">Approve Payment by Face</h3>
+              <button
+                type="button"
+                disabled={approvingFace}
+                onClick={() => setPendingPayment(null)}
+                className="text-sm text-slate-400 hover:text-white"
+              >
+                Cancel
+              </button>
+            </div>
+            <p className="text-sm text-slate-300">
+              Sending <span className="font-bold text-cyan-400">{pendingPayment.amount} FPC</span> to{' '}
+              <span className="font-mono text-white">{pendingPayment.recipientId}</span>. Scan your
+              own face to authorize this transfer.
+            </p>
+            <FaceScanner
+              autoStart
+              disabled={approvingFace}
+              buttonLabel={approvingFace ? 'Verifying & Sending...' : 'Verify Face & Send FPC'}
+              onCapture={handleApprovePaymentWithFace}
+            />
+          </div>
+        </div>
+      )}
     </main>
   );
 }
