@@ -1,36 +1,100 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# FacePay
 
-## Getting Started
+> **Quick Navigation:** [About Project](#about-project) · [Tech Stack](#tech-stack) · [Node Modules](#node-modules) · [Running Instructions](#running-instructions) · [Demo Accounts](#demo-accounts)
 
-First, run the development server:
+---
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## About Project
+
+**FacePay** is a biometric digital payment prototype built with Next.js and Supabase. It combines in-browser facial recognition with an atomic double-entry ledger so users can enroll their face, recognize recipients by camera scan, and authorize FacePay Coin (FPC) transfers with face verification.
+
+### Key Features
+- **Unified Auth & Role Routing**: Single `/register` flow (Customer or Merchant) and single `/login` that routes to `/customer/dashboard`, `/merchant/dashboard`, or `/admin/dashboard`.
+- **Biometric Face Enrollment & Recognition**: Customers enroll a 3-frame averaged 128-dimensional face embedding via webcam (`/enroll-face`) and can update it anytime from their dashboard. Merchants and Admins do not use face enrollment.
+- **Face-Approved Payments**: Sending FPC requires the sender to verify their own face (`verify_my_face` RPC), with a **3-attempt limit** followed by a **5-minute cooldown**.
+- **Atomic Debit & Credit Ledger**: Transfers run inside `transfer_fpc` with row-level wallet locks (`FOR UPDATE`), idempotency keys, and paired `debit` + `credit` entries in `ledger_entries`.
+- **Demo Starting Balance**: Newly registered accounts automatically receive **1,000 FPC** via the `handle_new_user` trigger.
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
+| --- | --- |
+| **Framework** | Next.js 14 (App Router) + React 18 |
+| **Language** | TypeScript 5 |
+| **Styling** | Tailwind CSS v4 |
+| **Backend & Database** | Supabase (Auth, PostgreSQL, Row-Level Security, PL/pgSQL RPCs) |
+| **Face Recognition** | `@vladmandic/face-api` (TinyFaceDetector, 68-point landmarks, 128-d ResNet descriptor in `public/models/`) |
+
+---
+
+## Node Modules
+
+### Production Dependencies
+- `@supabase/ssr` - Creates browser and server Supabase clients with cookie/session handling for Next.js.
+- `@vladmandic/face-api` - Runs client-side face detection, landmark alignment, and 128-dimensional face embedding extraction in the browser.
+- `next` - Full-stack React framework providing App Router, routing, bundling, and dev/production servers.
+- `react` - Core UI library for building component-based interfaces and managing client state.
+- `react-dom` - Renders React components into the browser DOM.
+
+### Development Dependencies
+- `@tailwindcss/postcss` - PostCSS plugin that compiles Tailwind CSS v4 utility classes.
+- `@tailwindcss/turbopack` - Tailwind CSS integration for Next.js Turbopack builds.
+- `@types/node` - TypeScript type definitions for Node.js APIs.
+- `@types/react` - TypeScript type definitions for React.
+- `@types/react-dom` - TypeScript type definitions for React DOM.
+- `eslint` - Static code linter for catching syntax and style issues.
+- `eslint-config-next` - Next.js recommended ESLint ruleset.
+- `tailwindcss` - Utility-first CSS framework used to style all pages and components.
+- `typescript` - Static type checker (`tsc`) for `.ts` and `.tsx` files.
+
+---
+
+## Running Instructions
+
+### 1. Install Dependencies
+```powershell
+cd C:\Anirudh\Coding\facepay
+npm install
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### 2. Initialize Supabase Database
+Open your Supabase project → **SQL Editor** and run:
+1. `supabase/reset_and_init.sql` — Drops old tables/data and creates all tables, RLS policies, signup triggers, face RPCs, and `transfer_fpc`.
+2. `supabase/seed.sql` *(optional)* — Populates demo accounts, wallets, sample embeddings, and sample transactions.
+3. `supabase/update_face_rpcs.sql` *(only if updating RPCs on an existing DB without wiping data)*.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### 3. Configure Environment Variables
+Create `.env.local` in the project root:
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### 4. Start the App
+```powershell
+npm run dev
+```
+Open `http://localhost:3000`.
 
-## Learn More
+### Useful Scripts
+- `npm run dev` — Starts the Next.js development server.
+- `npm run build` — Builds the production bundle.
+- `npm run start` — Runs the production server.
+- `npm run lint` — Runs ESLint.
 
-To learn more about Next.js, take a look at the following resources:
+---
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Demo Accounts
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+If you ran `supabase/seed.sql`, all seeded accounts use password **`Password123!`**:
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+| Role | Email | FacePay ID | Notes |
+| --- | --- | --- | --- |
+| **Admin** | `admin@facepay.demo` | `FP-ADMIN001` | Redirects to `/admin/dashboard` |
+| **Customer** | `alice@facepay.demo` | `FP-ALICE001` | Starts with 880 FPC (after seeded tx) |
+| **Customer** | `bob@facepay.demo` | `FP-BOB00002` | Starts with 450 FPC |
+| **Customer** | `charlie@facepay.demo` | `FP-CHARLIE3` | Starts with 225 FPC |
+| **Merchant** | `coffee@facepay.demo` | `FP-COFFEE01` | Brew & Bean Cafe (`MER-COFFEE01`) |
+| **Merchant** | `books@facepay.demo` | `FP-BOOKS002` | PageTurner Books (`MER-BOOKS002`) |
