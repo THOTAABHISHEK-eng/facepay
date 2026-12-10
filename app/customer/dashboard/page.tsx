@@ -44,6 +44,9 @@ export default function CustomerDashboard() {
     amount: number;
   } | null>(null);
   const [approvingFace, setApprovingFace] = useState(false);
+  const [approvalAttempts, setApprovalAttempts] = useState(0);
+  const [cooldownUntil, setCooldownUntil] = useState<number | null>(null);
+  const [cooldownRemainingSec, setCooldownRemainingSec] = useState(0);
 
   const [faceMatches, setFaceMatches] = useState<FaceMatch[]>([]);
   const [faceMatchConfidence, setFaceMatchConfidence] = useState<number | null>(null);
@@ -99,10 +102,52 @@ export default function CustomerDashboard() {
     loadDashboard();
   }, [loadDashboard]);
 
+  useEffect(() => {
+    if (!profile?.id) return;
+    const saved = localStorage.getItem(`facepay_cooldown_${profile.id}`);
+    if (saved) {
+      const ts = Number(saved);
+      if (Number.isFinite(ts) && ts > Date.now()) {
+        setCooldownUntil(ts);
+      } else {
+        localStorage.removeItem(`facepay_cooldown_${profile.id}`);
+      }
+    }
+  }, [profile?.id]);
+
+  useEffect(() => {
+    if (!cooldownUntil) {
+      setCooldownRemainingSec(0);
+      return;
+    }
+    const update = () => {
+      const diff = Math.ceil((cooldownUntil - Date.now()) / 1000);
+      if (diff <= 0) {
+        setCooldownUntil(null);
+        setCooldownRemainingSec(0);
+        if (profile?.id) {
+          localStorage.removeItem(`facepay_cooldown_${profile.id}`);
+        }
+      } else {
+        setCooldownRemainingSec(diff);
+      }
+    };
+    update();
+    const id = setInterval(update, 1000);
+    return () => clearInterval(id);
+  }, [cooldownUntil, profile?.id]);
+
   const handleTransfer = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
     setStatusMsg(null);
+
+    if (cooldownUntil && cooldownUntil > Date.now()) {
+      const mins = Math.floor(cooldownRemainingSec / 60);
+      const secs = String(cooldownRemainingSec % 60).padStart(2, '0');
+      setError(`Too many failed face approvals. Try again in ${mins}:${secs}.`);
+      return;
+    }
 
     if (!profile?.face_enrolled) {
       setError('You must register your face before approving payments. Click "Register Face" above.');
@@ -143,8 +188,20 @@ export default function CustomerDashboard() {
       const matches = (matchData || []) as FaceMatch[];
 
       if (matches.length === 0 || matches[0].user_id !== profile.id) {
-        throw new Error('Face approval failed: scanned face does not match your account.');
+        const nextAttempts = approvalAttempts + 1;
+        if (nextAttempts >= 3) {
+          const until = Date.now() + 5 * 60 * 1000;
+          setCooldownUntil(until);
+          setApprovalAttempts(0);
+          localStorage.setItem(`facepay_cooldown_${profile.id}`, String(until));
+          setPendingPayment(null);
+          throw new Error('Face does not match. 3 failed attempts — 5 minute cooldown started.');
+        }
+        setApprovalAttempts(nextAttempts);
+        throw new Error(`Face does not match (${3 - nextAttempts} attempt${3 - nextAttempts === 1 ? '' : 's'} left).`);
       }
+
+      setApprovalAttempts(0);
 
       const idempotencyKey = crypto.randomUUID();
       const { data, error: rpcError } = await supabase.rpc('transfer_fpc', {
@@ -199,7 +256,7 @@ export default function CustomerDashboard() {
         );
       } else {
         setFaceMatchConfidence(null);
-        setStatusMsg('No matching customer face found.');
+        setError('User not recognized');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Face matching failed.');
@@ -345,10 +402,14 @@ export default function CustomerDashboard() {
 
             <button
               type="submit"
-              disabled={sending}
+              disabled={sending || cooldownRemainingSec > 0}
               className="w-full rounded-lg bg-cyan-500 py-3 font-bold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-50"
             >
-              {sending ? 'Processing...' : 'Review & Approve with Face'}
+              {cooldownRemainingSec > 0
+                ? `Cooldown (${Math.floor(cooldownRemainingSec / 60)}:${String(cooldownRemainingSec % 60).padStart(2, '0')})`
+                : sending
+                ? 'Processing...'
+                : 'Review & Approve with Face'}
             </button>
           </form>
 
