@@ -7,7 +7,6 @@ import { createBrowserSupa, type Profile, type TransactionSummary, type Wallet }
 import FaceScanner from '@/components/FaceScanner';
 import HandGestureScanner, { type GestureResult } from '@/components/HandGestureScanner';
 import HandBiometricCapture, { type HandCapture, type HandGestureId } from '@/components/HandBiometricCapture';
-import AirWriteAmount from '@/components/AirWriteAmount';
 
 type FaceMatch = {
   user_id: string;
@@ -41,7 +40,6 @@ export default function CustomerDashboard() {
   const [recipientFacepayId, setRecipientFacepayId] = useState('FP-');
   const [amount, setAmount] = useState('');
   const [gestureMode, setGestureMode] = useState(false);
-  const [airWriteMode, setAirWriteMode] = useState(false);
   const [gestureVerified, setGestureVerified] = useState(false);
   const [palmVerified, setPalmVerified] = useState(false);
   const [palmProof, setPalmProof] = useState<{ gesture: HandGestureId; embedding: number[] } | null>(null);
@@ -67,6 +65,9 @@ export default function CustomerDashboard() {
     setAmount(String(gesture.amount));
     setGestureVerified(true);
   }, [gestureMode]);
+
+  const enterAmountDigit = (digit: string) => setAmount((current) => current.length < 9 ? `${current}${digit}` : current);
+  const backspaceAmount = () => setAmount((current) => current.slice(0, -1));
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -407,11 +408,8 @@ export default function CustomerDashboard() {
               <div className="mb-2 flex items-center justify-between gap-3">
                 <label className="block text-sm text-slate-300">Amount (FPC)</label>
                 <div className="flex gap-2">
-                  <button type="button" onClick={() => { const next = !gestureMode; setGestureMode(next); setAirWriteMode(false); setGestureVerified(false); if (next) setAmount(''); }} className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${gestureMode ? 'border-emerald-400/50 bg-emerald-400/10 text-emerald-300' : 'border-slate-700 text-slate-400 hover:border-emerald-400'}`}>
+                  <button type="button" onClick={() => { const next = !gestureMode; setGestureMode(next); setGestureVerified(false); if (next) setAmount(''); }} className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${gestureMode ? 'border-emerald-400/50 bg-emerald-400/10 text-emerald-300' : 'border-slate-700 text-slate-400 hover:border-emerald-400'}`}>
                     {gestureMode ? 'Gesture amount ON' : 'Finger-count amount'}
-                  </button>
-                  <button type="button" onClick={() => { const next = !airWriteMode; setAirWriteMode(next); setGestureMode(false); setGestureVerified(false); if (next) setAmount(''); }} className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${airWriteMode ? 'border-cyan-400/50 bg-cyan-400/10 text-cyan-300' : 'border-slate-700 text-slate-400 hover:border-cyan-400'}`}>
-                    {airWriteMode ? 'Air-write ON' : 'Air-write digits'}
                   </button>
                 </div>
               </div>
@@ -423,11 +421,22 @@ export default function CustomerDashboard() {
                 value={amount}
                 onChange={(e) => { if (!gestureMode) setAmount(e.target.value.replace(/\D/g, '').slice(0, 9)); }}
                 readOnly={gestureMode}
-                placeholder={gestureMode ? 'Show fingers to set amount' : airWriteMode ? 'Air-write or correct the amount here' : 'Amount'}
+                placeholder={gestureMode ? 'Show fingers to set amount' : 'Enter amount or use the keypad'}
                 className={`w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-3 text-white placeholder-slate-500 ${gestureMode ? 'cursor-not-allowed text-emerald-300' : ''}`}
               />
+              {!gestureMode && <>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <span className="mr-1 self-center text-xs text-slate-400">Quick amounts</span>
+                  {[10, 20, 50, 100].map((preset) => <button key={preset} type="button" disabled={sending} onClick={() => setAmount(String(preset))} className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-cyan-200 hover:border-cyan-500 disabled:opacity-50">{preset} FPC</button>)}
+                </div>
+                <div className="mt-3 grid grid-cols-3 gap-2" aria-label="Amount keypad">
+                  {['1','2','3','4','5','6','7','8','9'].map((digit) => <button key={digit} type="button" disabled={sending || amount.length >= 9} onClick={() => enterAmountDigit(digit)} className="rounded-lg border border-slate-700 bg-slate-800 py-3 text-lg font-semibold hover:border-cyan-500 disabled:opacity-50" aria-label={`Enter ${digit}`}>{digit}</button>)}
+                  <button type="button" disabled={sending || !amount} onClick={() => setAmount('')} className="rounded-lg border border-slate-700 bg-slate-800 py-3 text-sm text-slate-300 hover:border-red-400 disabled:opacity-50">Clear</button>
+                  <button type="button" disabled={sending || amount.length >= 9} onClick={() => enterAmountDigit('0')} className="rounded-lg border border-slate-700 bg-slate-800 py-3 text-lg font-semibold hover:border-cyan-500 disabled:opacity-50" aria-label="Enter 0">0</button>
+                  <button type="button" disabled={sending || !amount} onClick={backspaceAmount} className="rounded-lg border border-slate-700 bg-slate-800 py-3 text-sm text-slate-300 hover:border-cyan-500 disabled:opacity-50" aria-label="Delete last digit">Backspace</button>
+                </div>
+              </>}
               {gestureMode && <p className="mt-2 text-xs text-emerald-300">1–4 fingers = 10/20/30/40 FPC · open palm = <strong>100 FPC</strong>. Hold steady until Ready.</p>}
-              {airWriteMode && <p className="mt-2 text-xs text-cyan-300">Raise only your index finger to draw one digit. Hide/lower it to lock that digit before drawing the next one. You can edit the amount above.</p>}
             </div>
 
             <button
@@ -492,9 +501,7 @@ export default function CustomerDashboard() {
           </div>
           <div className="space-y-4">
             {gestureMode && <HandGestureScanner onGesture={handleGesture} disabled={sending} />}
-            {airWriteMode && <AirWriteAmount value={amount} onChange={setAmount} disabled={sending} />}
-            {!gestureMode && !airWriteMode && <p className="rounded-lg border border-slate-800 bg-slate-950 p-4 text-sm text-slate-400">Choose “Finger-count amount” or “Air-write digits” above to activate hand input.</p>}
-            <p className="text-xs text-slate-500">Pose matching is experimental and should not be treated as a secure identity check.</p>
+            {!gestureMode && <p className="rounded-lg border border-slate-800 bg-slate-950 p-4 text-sm text-slate-400">Enter any whole-number amount with the keypad or choose a preset. Hand-pose verification remains required in the payment approval step.</p>}
           </div>
         </section>
 
