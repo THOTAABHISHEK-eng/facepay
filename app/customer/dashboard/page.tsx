@@ -6,6 +6,8 @@ import { useRouter } from 'next/navigation';
 import { createBrowserSupa, type Profile, type TransactionSummary, type Wallet } from '@/lib/supabase';
 import FaceScanner from '@/components/FaceScanner';
 import HandGestureScanner, { type GestureResult } from '@/components/HandGestureScanner';
+import HandBiometricCapture, { type HandCapture, type HandGestureId } from '@/components/HandBiometricCapture';
+import AirWriteAmount from '@/components/AirWriteAmount';
 
 type FaceMatch = {
   user_id: string;
@@ -39,16 +41,20 @@ export default function CustomerDashboard() {
   const [recipientFacepayId, setRecipientFacepayId] = useState('FP-');
   const [amount, setAmount] = useState('');
   const [gestureMode, setGestureMode] = useState(false);
+  const [airWriteMode, setAirWriteMode] = useState(false);
   const [gestureVerified, setGestureVerified] = useState(false);
+  const [palmVerified, setPalmVerified] = useState(false);
+  const [palmProof, setPalmProof] = useState<{ gesture: HandGestureId; embedding: number[] } | null>(null);
+  const [handPoseProfiles, setHandPoseProfiles] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
 
   const [pendingPayment, setPendingPayment] = useState<{
     recipientId: string;
     amount: number;
     gestureVerified: boolean;
+    idempotencyKey: string;
   } | null>(null);
   const [approvingFace, setApprovingFace] = useState(false);
-  const [approvalAttempts, setApprovalAttempts] = useState(0);
   const [cooldownUntil, setCooldownUntil] = useState<number | null>(null);
   const [cooldownRemainingSec, setCooldownRemainingSec] = useState(0);
 
@@ -98,6 +104,8 @@ export default function CustomerDashboard() {
       }
 
       setProfile(profileRes.data as Profile);
+      const { data: handStatus } = await supabase.rpc('get_my_hand_pose_status');
+      if (Array.isArray(handStatus)) setHandPoseProfiles(handStatus as string[]);
       if (walletRes.data) setWallet(walletRes.data as Wallet);
       if (txRes.data) setTransactions(txRes.data as TransactionSummary[]);
       if (ledgerRes.data) setLedger(ledgerRes.data as LedgerEntry[]);
@@ -181,11 +189,22 @@ export default function CustomerDashboard() {
       return;
     }
 
-    setPendingPayment({ recipientId: trimmedId, amount: parsedAmount, gestureVerified: gestureMode && gestureVerified });
+    setPalmVerified(false);
+    setPalmProof(null);
+    setPendingPayment({ recipientId: trimmedId, amount: parsedAmount, gestureVerified: gestureMode && gestureVerified, idempotencyKey: crypto.randomUUID() });
+  };
+
+  const handlePalmCapture = async ({ gesture, embedding }: HandCapture) => {
+    if (!pendingPayment) return;
+    setError(null);
+    setStatusMsg(null);
+    setPalmProof({ gesture, embedding });
+    setPalmVerified(true);
+    setStatusMsg('Hand sample captured. The server will compare it with your enrolled pose together with the face sample when you send.');
   };
 
   const handleApprovePaymentWithFace = async (embedding: number[]) => {
-    if (!pendingPayment || !profile) return;
+    if (!pendingPayment || !profile || !palmVerified || !palmProof) return;
     setApprovingFace(true);
     setSending(true);
     setError(null);
@@ -193,38 +212,14 @@ export default function CustomerDashboard() {
 
     try {
       const supabase = createBrowserSupa();
-      const { data: verifyData, error: verifyError } = await supabase.rpc('verify_my_face', {
-        p_embedding: embedding,
-        p_threshold: 0.92,
-      });
-
-      if (verifyError) throw verifyError;
-
-      if (!verifyData?.matched) {
-        const pct = (Number(verifyData?.similarity ?? 0) * 100).toFixed(1);
-        const nextAttempts = approvalAttempts + 1;
-        if (nextAttempts >= 3) {
-          const until = Date.now() + 5 * 60 * 1000;
-          setCooldownUntil(until);
-          setApprovalAttempts(0);
-          localStorage.setItem(`facepay_cooldown_${profile.id}`, String(until));
-          setPendingPayment(null);
-          throw new Error(`Face does not match (${pct}%). 3 failed attempts — 5 minute cooldown started.`);
-        }
-        setApprovalAttempts(nextAttempts);
-        throw new Error(`Face does not match (${pct}% — ${3 - nextAttempts} attempt${3 - nextAttempts === 1 ? '' : 's'} left).`);
-      }
-
-      setApprovalAttempts(0);
-      const similarity = Number(verifyData.similarity ?? 1);
-
-      const idempotencyKey = crypto.randomUUID();
-      const { data, error: rpcError } = await supabase.rpc('transfer_fpc', {
+      const { data, error: rpcError } = await supabase.rpc('transfer_fpc_verified', {
         recipient_facepay_id: pendingPayment.recipientId,
         amount: pendingPayment.amount,
-        idempotency_key: idempotencyKey,
-        face_match_confidence: faceMatchConfidence ?? similarity,
-        gesture_verified: pendingPayment.gestureVerified,
+        idempotency_key: pendingPayment.idempotencyKey,
+        p_face_embedding: embedding,
+        p_hand_gesture: palmProof.gesture,
+        p_hand_embedding: palmProof.embedding,
+        p_gesture_verified: pendingPayment.gestureVerified,
       });
 
       if (rpcError) throw rpcError;
@@ -232,10 +227,12 @@ export default function CustomerDashboard() {
         throw new Error(data?.message || 'Transfer failed.');
       }
 
+      const similarity = Number(data.face_similarity ?? 0);
       setStatusMsg(
-        `Approved by face (${(similarity * 100).toFixed(0)}% match). Sent ${data.amount} FPC to ${data.recipient_facepay_id}. New balance: ${data.sender_balance} FPC.`
+        `Server matched the enrolled face (${(similarity * 100).toFixed(0)}%) and hand pose (${(Number(data.hand_similarity ?? 0) * 100).toFixed(0)}%). Sent ${data.amount ?? pendingPayment.amount} FPC to ${data.recipient_facepay_id ?? pendingPayment.recipientId}.${data.sender_balance == null ? '' : ` New balance: ${data.sender_balance} FPC.`}`
       );
       setPendingPayment(null);
+      setPalmProof(null);
       setRecipientFacepayId('FP-');
       setAmount('');
       setFaceMatchConfidence(null);
@@ -346,6 +343,9 @@ export default function CustomerDashboard() {
             >
               {profile?.face_enrolled ? 'Update Face' : 'Register Face'}
             </Link>
+            <Link href="/enroll-hand" className="rounded-lg border border-slate-700 px-4 py-2 text-sm font-semibold hover:border-emerald-400 hover:text-emerald-300">
+              Hand poses {handPoseProfiles.length}/4
+            </Link>
           </div>
         </div>
 
@@ -406,17 +406,14 @@ export default function CustomerDashboard() {
             <div>
               <div className="mb-2 flex items-center justify-between gap-3">
                 <label className="block text-sm text-slate-300">Amount (FPC)</label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setGestureMode((enabled) => !enabled);
-                    setGestureVerified(false);
-                    if (!gestureMode) setAmount('');
-                  }}
-                  className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${gestureMode ? 'border-emerald-400/50 bg-emerald-400/10 text-emerald-300' : 'border-slate-700 text-slate-400 hover:border-emerald-400'}`}
-                >
-                  {gestureMode ? 'Gesture-only ON' : 'Use hand gesture'}
-                </button>
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => { const next = !gestureMode; setGestureMode(next); setAirWriteMode(false); setGestureVerified(false); if (next) setAmount(''); }} className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${gestureMode ? 'border-emerald-400/50 bg-emerald-400/10 text-emerald-300' : 'border-slate-700 text-slate-400 hover:border-emerald-400'}`}>
+                    {gestureMode ? 'Gesture amount ON' : 'Finger-count amount'}
+                  </button>
+                  <button type="button" onClick={() => { const next = !airWriteMode; setAirWriteMode(next); setGestureMode(false); setGestureVerified(false); if (next) setAmount(''); }} className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${airWriteMode ? 'border-cyan-400/50 bg-cyan-400/10 text-cyan-300' : 'border-slate-700 text-slate-400 hover:border-cyan-400'}`}>
+                    {airWriteMode ? 'Air-write ON' : 'Air-write digits'}
+                  </button>
+                </div>
               </div>
               <input
                 required
@@ -424,14 +421,13 @@ export default function CustomerDashboard() {
                 min={1}
                 step={1}
                 value={amount}
-                onChange={(e) => {
-                  if (!gestureMode) setAmount(e.target.value);
-                }}
+                onChange={(e) => { if (!gestureMode) setAmount(e.target.value.replace(/\D/g, '').slice(0, 9)); }}
                 readOnly={gestureMode}
-                placeholder={gestureMode ? 'Show fingers to set amount' : 'Amount'}
+                placeholder={gestureMode ? 'Show fingers to set amount' : airWriteMode ? 'Air-write or correct the amount here' : 'Amount'}
                 className={`w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-3 text-white placeholder-slate-500 ${gestureMode ? 'cursor-not-allowed text-emerald-300' : ''}`}
               />
               {gestureMode && <p className="mt-2 text-xs text-emerald-300">1–4 fingers = 10/20/30/40 FPC · open palm = <strong>100 FPC</strong>. Hold steady until Ready.</p>}
+              {airWriteMode && <p className="mt-2 text-xs text-cyan-300">Raise only your index finger to draw one digit. Hide/lower it to lock that digit before drawing the next one. You can edit the amount above.</p>}
             </div>
 
             <button
@@ -494,7 +490,12 @@ export default function CustomerDashboard() {
             </div>
             <span className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3 py-1 text-xs text-emerald-300">MediaPipe hand landmarks</span>
           </div>
-          <HandGestureScanner onGesture={handleGesture} disabled={sending} />
+          <div className="space-y-4">
+            {gestureMode && <HandGestureScanner onGesture={handleGesture} disabled={sending} />}
+            {airWriteMode && <AirWriteAmount value={amount} onChange={setAmount} disabled={sending} />}
+            {!gestureMode && !airWriteMode && <p className="rounded-lg border border-slate-800 bg-slate-950 p-4 text-sm text-slate-400">Choose “Finger-count amount” or “Air-write digits” above to activate hand input.</p>}
+            <p className="text-xs text-slate-500">Pose matching is experimental and should not be treated as a secure identity check.</p>
+          </div>
         </section>
 
         <section className="grid gap-6 lg:grid-cols-2">
@@ -562,11 +563,11 @@ export default function CustomerDashboard() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
-              <h3 className="text-xl font-bold">Approve Payment by Face</h3>
+              <h3 className="text-xl font-bold">Approve Payment</h3>
               <button
                 type="button"
                 disabled={approvingFace}
-                onClick={() => setPendingPayment(null)}
+                onClick={() => { setPendingPayment(null); setPalmVerified(false); setPalmProof(null); }}
                 className="text-sm text-slate-400 hover:text-white"
               >
                 Cancel
@@ -574,20 +575,21 @@ export default function CustomerDashboard() {
             </div>
             <p className="text-sm text-slate-300">
               Sending <span className="font-bold text-cyan-400">{pendingPayment.amount} FPC</span> to{' '}
-              <span className="font-mono text-white">{pendingPayment.recipientId}</span>. Scan your
-              own face to authorize this transfer.
+              <span className="font-mono text-white">{pendingPayment.recipientId}</span>. Complete the hand-pose check and face review. Review the recipient and amount carefully.
             </p>
             {error && (
               <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300">
                 {error}
               </div>
             )}
-            <FaceScanner
-              autoStart
-              disabled={approvingFace}
-              buttonLabel={approvingFace ? 'Verifying & Sending...' : 'Verify Face & Send FPC'}
-              onCapture={handleApprovePaymentWithFace}
-            />
+            {!palmVerified ? <>
+              <p className="text-sm font-semibold text-emerald-300">Step 1 of 2 · Compare an enrolled hand pose</p>
+              <HandBiometricCapture disabled={approvingFace} buttonLabel="Verify hand pose" onCapture={handlePalmCapture} />
+              {handPoseProfiles.length < 4 && <Link href="/enroll-hand" className="block text-center text-xs text-cyan-300 hover:underline">Some hand poses are not enrolled yet. Set them up first.</Link>}
+            </> : <>
+              <p className="text-sm font-semibold text-cyan-300">Step 2 of 2 · Blink, then verify your face</p>
+              <FaceScanner autoStart disabled={approvingFace} buttonLabel={approvingFace ? 'Verifying & Sending...' : 'Verify Face & Send FPC'} onCapture={handleApprovePaymentWithFace} />
+            </>}
           </div>
         </div>
       )}

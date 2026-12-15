@@ -11,9 +11,10 @@
 ### Key Features
 - **Unified Auth & Role Routing**: Single `/register` flow (Customer or Merchant) and single `/login` that routes to `/customer/dashboard`, `/merchant/dashboard`, or `/admin/dashboard`.
 - **Biometric Face Enrollment & Recognition**: Customers enroll a 3-frame averaged 128-dimensional face embedding via webcam (`/enroll-face`) and can update it anytime from their dashboard. Merchants and Admins do not use face enrollment.
-- **Face-Approved Payments**: Sending FPC requires the sender to verify their own face (`verify_my_face` RPC), with a **3-attempt limit** followed by a **5-minute cooldown**.
-- **Circular Face Liveness UI**: Face scanning shows a circular guide, live face detection status, and blink feedback before capture.
-- **Palm & Gesture Payments**: The customer dashboard uses MediaPipe hand landmarks to draw the detected palm and map a stable gesture to an amount: 1–4 fingers select 10/20/30/40 FPC, while an open palm selects **100 FPC**. Gesture-only mode disables typed amount entry and records `gesture_verified` on the transfer.
+- **Face-and-Hand Payment Review**: The dashboard sends the captured face and hand samples to `transfer_fpc_verified`, which compares them with the current account templates using fixed server-side thresholds in the same database call as the atomic transfer.
+- **Circular Face Liveness UI**: Face scanning shows a circular guide, live face detection, and requires a blink before accepting a face sample. This client-side check is a prototype liveness signal, not presentation-attack detection.
+- **Hand-Pose Enrollment**: Customers can store four normalized MediaPipe pose templates (open palm, fist, thumbs-up, and two-finger/peace) at `/enroll-hand`. Payment review compares a selected pose with that account's saved template. This is experimental pose matching, not validated identity biometrics.
+- **Gesture Amounts and Air-Writing**: Finger-count mode maps stable counts to 10/20/30/40/100 FPC. Air-writing recognizes one index-finger stroke per digit; lowering/hiding the index locks that digit so the next stroke cannot merge with it. Undo, clear, and manual correction are available.
 - **Atomic Debit & Credit Ledger**: Transfers run inside `transfer_fpc` with row-level wallet locks (`FOR UPDATE`), idempotency keys, and paired `debit` + `credit` entries in `ledger_entries`.
 - **Demo Starting Balance**: Newly registered accounts automatically receive **1,000 FPC** via the `handle_new_user` trigger.
 
@@ -66,6 +67,8 @@ Open your Supabase project → **SQL Editor** and run:
 1. `supabase/reset_and_init.sql` — Drops old tables/data and creates all tables, RLS policies, signup triggers, face RPCs, and `transfer_fpc`.
 2. `supabase/seed.sql` *(optional)* — Populates demo accounts, wallets, sample embeddings, and sample transactions.
 3. `supabase/update_face_rpcs.sql` *(only if updating RPCs on an existing DB without wiping data)*.
+4. `supabase/migrations/20241014_hand_gesture_enrollments.sql` — Adds restrictive hand-pose storage and owner-scoped enrollment/verification RPCs. Apply this to an existing database before using hand enrollment or payment pose checks. Do not run `reset_and_init.sql` merely to install this feature because it deletes application data.
+5. `supabase/migrations/20241015_verified_transfers.sql` — Adds the biometric transfer RPC and revokes authenticated access to the older unverified `transfer_fpc` RPC. Apply after the hand-pose migration before using the updated payment flow.
 
 ### 3. Configure Environment Variables
 Create `.env.local` in the project root:
@@ -74,7 +77,9 @@ NEXT_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
 ```
 
-The palm scanner loads the MediaPipe hand-landmarker WASM runtime and model in the browser from the jsDelivr and Google Cloud public CDNs. Camera permission is required for face and palm scanning.
+The hand scanners load the MediaPipe hand-landmarker WASM runtime and model in the browser from the jsDelivr and Google Cloud public CDNs. Camera permission and a network connection are required.
+
+> **Security note:** The current migration compares submitted face and hand vectors with account templates inside the same server-side transfer RPC, and revokes authenticated access to the old unverified transfer function. However, both vectors and blink/liveness capture originate in the browser, so an authenticated client could submit replayed or fabricated vectors. MediaPipe tracks hand poses; it does not identify a person, and the hand template is not a validated biometric. Do not use this prototype to authorize real-money payments without trusted capture, robust anti-spoofing, rate limits, and a professional security review.
 
 ### 4. Start the App
 ```powershell

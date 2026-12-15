@@ -32,6 +32,7 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Scan Face', auto
   const livenessFrameRef = useRef<number | null>(null);
   const blinkClosedRef = useRef(false);
   const blinkSeenRef = useRef(false);
+  const facePresentRef = useRef(false);
   const [modelsLoaded, setModelsLoaded] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -47,6 +48,7 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Scan Face', auto
     if (videoRef.current) videoRef.current.srcObject = null;
     setCameraActive(false);
     setFacePresent(false);
+    facePresentRef.current = false;
   }, []);
 
   const startLivenessLoop = useCallback(() => {
@@ -58,6 +60,7 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Scan Face', auto
       try {
         const faceapi = faceApiRef.current;
         const detection = await faceapi.detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 })).withFaceLandmarks();
+        facePresentRef.current = Boolean(detection);
         setFacePresent(Boolean(detection));
         if (detection) {
           const landmarks = detection.landmarks;
@@ -89,6 +92,7 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Scan Face', auto
       }
       blinkClosedRef.current = false;
       blinkSeenRef.current = false;
+      facePresentRef.current = false;
       setBlinkSeen(false);
       setCameraActive(true);
       startLivenessLoop();
@@ -127,6 +131,8 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Scan Face', auto
     setScanning(true);
     setError(null);
     try {
+      if (!facePresentRef.current) throw new Error('Place your face inside the circle and wait for face detection.');
+      if (!blinkSeenRef.current) throw new Error('Blink once inside the circle to complete the liveness check, then try again.');
       const faceapi = faceApiRef.current;
       const count = Math.max(1, samples);
       const sum = new Float32Array(128);
