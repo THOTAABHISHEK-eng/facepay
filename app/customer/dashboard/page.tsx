@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createBrowserSupa, type Profile, type TransactionSummary, type Wallet } from '@/lib/supabase';
 import FaceScanner from '@/components/FaceScanner';
-import HandGestureScanner, { type GestureResult } from '@/components/HandGestureScanner';
+import AirWritingScanner, { type FinishGesture } from '@/components/AirWritingScanner';
 
 type FaceMatch = {
   user_id: string;
@@ -40,6 +40,7 @@ export default function CustomerDashboard() {
   const [amount, setAmount] = useState('');
   const [gestureMode, setGestureMode] = useState(false);
   const [gestureVerified, setGestureVerified] = useState(false);
+  const [updatingFinishGesture, setUpdatingFinishGesture] = useState(false);
   const [sending, setSending] = useState(false);
 
   const [pendingPayment, setPendingPayment] = useState<{
@@ -56,11 +57,28 @@ export default function CustomerDashboard() {
   const [faceMatchConfidence, setFaceMatchConfidence] = useState<number | null>(null);
   const [matchingFace, setMatchingFace] = useState(false);
 
-  const handleGesture = useCallback((gesture: GestureResult) => {
-    if (!gestureMode || !gesture.stable || gesture.amount <= 0) return;
-    setAmount(String(gesture.amount));
+  const handleAirAmount = useCallback((recognizedAmount: string) => {
+    if (!gestureMode) return;
+    setAmount(recognizedAmount);
     setGestureVerified(true);
   }, [gestureMode]);
+
+  const updateFinishGesture = async (value: FinishGesture) => {
+    if (!profile) return;
+    setUpdatingFinishGesture(true);
+    setError(null);
+    try {
+      const supabase = createBrowserSupa();
+      const { data, error: updateError } = await supabase.from('profiles').update({ payment_finish_gesture: value }).eq('id', profile.id).select('*').single();
+      if (updateError) throw updateError;
+      setProfile(data as Profile);
+      setStatusMsg(`Air-writing finish gesture changed to ${value.replace('_', ' ')}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update finish gesture.');
+    } finally {
+      setUpdatingFinishGesture(false);
+    }
+  };
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -415,7 +433,7 @@ export default function CustomerDashboard() {
                   }}
                   className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${gestureMode ? 'border-emerald-400/50 bg-emerald-400/10 text-emerald-300' : 'border-slate-700 text-slate-400 hover:border-emerald-400'}`}
                 >
-                  {gestureMode ? 'Gesture-only ON' : 'Use hand gesture'}
+                  {gestureMode ? 'Air-writing ON' : 'Use air-writing'}
                 </button>
               </div>
               <input
@@ -428,10 +446,10 @@ export default function CustomerDashboard() {
                   if (!gestureMode) setAmount(e.target.value);
                 }}
                 readOnly={gestureMode}
-                placeholder={gestureMode ? 'Show fingers to set amount' : 'Amount'}
+                placeholder={gestureMode ? 'Write digits in the camera' : 'Amount'}
                 className={`w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-3 text-white placeholder-slate-500 ${gestureMode ? 'cursor-not-allowed text-emerald-300' : ''}`}
               />
-              {gestureMode && <p className="mt-2 text-xs text-emerald-300">1–4 fingers = 10/20/30/40 FPC · open palm = <strong>100 FPC</strong>. Hold steady until Ready.</p>}
+              {gestureMode && <p className="mt-2 text-xs text-amber-300">Write digits such as <strong>100</strong>, then finish with your selected gesture. The detected amount will appear here.</p>}
             </div>
 
             <button
@@ -485,16 +503,24 @@ export default function CustomerDashboard() {
           </div>
         </section>
 
-        <section className="rounded-2xl border border-emerald-500/20 bg-slate-900 p-6">
+        <section className="rounded-2xl border border-amber-500/20 bg-slate-900 p-6">
           <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-emerald-300">Palm recognition</p>
-              <h2 className="mt-1 text-xl font-bold">Gesture Payment Controls</h2>
-              <p className="mt-1 max-w-2xl text-sm text-slate-400">Show your palm to the camera. The live landmarks identify your finger count and the selected amount is displayed before you approve the payment.</p>
+              <p className="text-xs font-semibold uppercase tracking-widest text-amber-300">Air-writing payments</p>
+              <h2 className="mt-1 text-xl font-bold">Write the amount in the air</h2>
+              <p className="mt-1 max-w-2xl text-sm text-slate-400">Use your index finger to write digits such as 100. Your selected finish gesture completes recognition; the amount is shown before face approval.</p>
             </div>
-            <span className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3 py-1 text-xs text-emerald-300">MediaPipe hand landmarks</span>
+            <div className="flex items-center gap-2">
+              <label className="text-xs text-slate-400" htmlFor="finish-gesture">Finish with</label>
+              <select id="finish-gesture" value={profile?.payment_finish_gesture ?? 'hold_still'} disabled={updatingFinishGesture} onChange={(e) => updateFinishGesture(e.target.value as FinishGesture)} className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-white">
+                <option value="thumbs_up">Thumbs-up</option>
+                <option value="closed_fist">Closed fist</option>
+                <option value="hold_still">Hold hand still</option>
+              </select>
+            </div>
           </div>
-          <HandGestureScanner onGesture={handleGesture} disabled={sending} />
+          <AirWritingScanner finishGesture={profile?.payment_finish_gesture ?? 'hold_still'} onAmountRecognized={handleAirAmount} disabled={sending || !gestureMode} />
+          {!gestureMode && <p className="mt-3 text-xs text-amber-300">Turn on “Use air-writing” in the payment form to connect the recognized amount to your next payment.</p>}
         </section>
 
         <section className="grid gap-6 lg:grid-cols-2">

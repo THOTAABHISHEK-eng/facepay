@@ -60,6 +60,7 @@ function EnrollFaceContent() {
     setError(null);
     try {
       const supabase = createBrowserSupa();
+      const { data: authData } = await supabase.auth.getUser();
       const { data, error: rpcError } = await supabase.rpc('enroll_face', {
         p_embedding: embedding,
         p_model_version: 1,
@@ -69,6 +70,15 @@ function EnrollFaceContent() {
       if (rpcError) throw rpcError;
       if (data?.status !== 'success') {
         throw new Error(data?.message || 'Face enrollment failed.');
+      }
+
+      const selectedGesture = authData.user?.user_metadata?.payment_finish_gesture;
+      if (selectedGesture === 'thumbs_up' || selectedGesture === 'closed_fist' || selectedGesture === 'hold_still') {
+        const { error: preferenceError } = await supabase
+          .from('profiles')
+          .update({ payment_finish_gesture: selectedGesture })
+          .eq('id', authData.user?.id);
+        if (preferenceError) throw preferenceError;
       }
 
       router.push('/customer/dashboard');

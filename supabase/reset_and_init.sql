@@ -47,6 +47,7 @@ CREATE TABLE public.profiles (
   business_category TEXT,
   face_enrolled BOOLEAN NOT NULL DEFAULT false,
   face_model_version INTEGER NOT NULL DEFAULT 1,
+  payment_finish_gesture TEXT NOT NULL DEFAULT 'hold_still' CHECK (payment_finish_gesture IN ('thumbs_up', 'closed_fist', 'hold_still')),
   merchant_id TEXT, -- Format: MER-XXXXXXXX
   facepay_id TEXT,  -- Format: FP-XXXXXXXX
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -280,10 +281,16 @@ DECLARE
   v_full_name TEXT;
   v_facepay_id TEXT;
   v_merchant_id TEXT;
+  v_payment_finish_gesture TEXT;
 BEGIN
   v_role := COALESCE(NEW.raw_user_meta_data ->> 'role', 'customer');
   IF v_role NOT IN ('customer', 'merchant', 'admin') THEN
     v_role := 'customer';
+  END IF;
+
+  v_payment_finish_gesture := COALESCE(NEW.raw_user_meta_data ->> 'payment_finish_gesture', 'hold_still');
+  IF v_payment_finish_gesture NOT IN ('thumbs_up', 'closed_fist', 'hold_still') THEN
+    v_payment_finish_gesture := 'hold_still';
   END IF;
 
   v_full_name := COALESCE(
@@ -297,7 +304,7 @@ BEGIN
   END IF;
 
   INSERT INTO public.profiles (
-    id, full_name, email, phone, role, business_name, business_category, merchant_id, facepay_id
+    id, full_name, email, phone, role, business_name, business_category, merchant_id, facepay_id, payment_finish_gesture
   ) VALUES (
     NEW.id,
     v_full_name,
@@ -307,7 +314,8 @@ BEGIN
     NEW.raw_user_meta_data ->> 'business_name',
     NEW.raw_user_meta_data ->> 'business_category',
     v_merchant_id,
-    v_facepay_id
+    v_facepay_id,
+    v_payment_finish_gesture
   )
   ON CONFLICT (id) DO NOTHING;
 

@@ -31,6 +31,7 @@ export type Profile = {
   facepay_id: string | null;
   face_enrolled: boolean;
   face_model_version: number;
+  payment_finish_gesture: 'thumbs_up' | 'closed_fist' | 'hold_still';
   created_at: string;
   updated_at: string;
 };

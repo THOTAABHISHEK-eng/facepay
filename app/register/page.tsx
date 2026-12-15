@@ -4,6 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createBrowserSupa } from '@/lib/supabase';
+import type { FinishGesture } from '@/components/AirWritingScanner';
 
 type AccountRole = 'customer' | 'merchant';
 
@@ -18,6 +19,7 @@ export default function UnifiedRegister() {
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
+  const [paymentFinishGesture, setPaymentFinishGesture] = useState<FinishGesture>('hold_still');
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,6 +39,7 @@ export default function UnifiedRegister() {
               role: 'customer',
               full_name: fullName,
               phone,
+              payment_finish_gesture: paymentFinishGesture,
             }
           : {
               role: 'merchant',
@@ -188,6 +191,25 @@ export default function UnifiedRegister() {
                   className="w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-3 text-white placeholder-slate-500 outline-none focus:border-cyan-400"
                 />
               </>
+            )}
+
+            {role === 'customer' && (
+              <div className="rounded-xl border border-amber-400/20 bg-amber-400/5 p-4">
+                <p className="text-sm font-semibold text-amber-200">Choose your air-writing finish gesture</p>
+                <p className="mt-1 text-xs text-slate-400">Write the amount with your index finger, then use this action to finish.</p>
+                <div className="mt-3 grid gap-2">
+                  {([
+                    ['thumbs_up', 'Thumbs-up', 'Raise your thumb after writing'],
+                    ['closed_fist', 'Closed fist', 'Close your hand after writing'],
+                    ['hold_still', 'Hold hand still', 'Pause for one second after writing'],
+                  ] as const).map(([value, label, description]) => (
+                    <button key={value} type="button" onClick={() => setPaymentFinishGesture(value)} className={`rounded-lg border p-3 text-left transition ${paymentFinishGesture === value ? 'border-amber-400 bg-amber-400/10' : 'border-slate-700 bg-slate-800/60 hover:border-amber-400/60'}`}>
+                      <p className="text-sm font-semibold text-white">{paymentFinishGesture === value ? '● ' : '○ '}{label}</p>
+                      <p className="mt-1 text-xs text-slate-400">{description}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
 
             <input
