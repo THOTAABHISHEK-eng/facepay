@@ -12,6 +12,8 @@
 - **Unified Auth & Role Routing**: Single `/register` flow (Customer or Merchant) and single `/login` that routes to `/customer/dashboard`, `/merchant/dashboard`, or `/admin/dashboard`.
 - **Biometric Face Enrollment & Recognition**: Customers enroll a 3-frame averaged 128-dimensional face embedding via webcam (`/enroll-face`) and can update it anytime from their dashboard. Merchants and Admins do not use face enrollment.
 - **Face-Approved Payments**: Sending FPC requires the sender to verify their own face (`verify_my_face` RPC), with a **3-attempt limit** followed by a **5-minute cooldown**.
+- **Circular Face Liveness UI**: Face scanning shows a circular guide, live face detection status, and blink feedback before capture.
+- **Palm & Gesture Payments**: The customer dashboard uses MediaPipe hand landmarks to draw the detected palm and map a stable gesture to an amount: 1–4 fingers select 10/20/30/40 FPC, while an open palm selects **100 FPC**. Gesture-only mode disables typed amount entry and records `gesture_verified` on the transfer.
 - **Atomic Debit & Credit Ledger**: Transfers run inside `transfer_fpc` with row-level wallet locks (`FOR UPDATE`), idempotency keys, and paired `debit` + `credit` entries in `ledger_entries`.
 - **Demo Starting Balance**: Newly registered accounts automatically receive **1,000 FPC** via the `handle_new_user` trigger.
 
@@ -71,6 +73,8 @@ Create `.env.local` in the project root:
 NEXT_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
 ```
+
+The palm scanner loads the MediaPipe hand-landmarker WASM runtime and model in the browser from the jsDelivr and Google Cloud public CDNs. Camera permission is required for face and palm scanning.
 
 ### 4. Start the App
 ```powershell

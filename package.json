@@ -9,6 +9,7 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "^1.4.0",
     "@supabase/ssr": "^0.12.7",
     "@vladmandic/face-api": "^1.7.15",
     "next": "14.2.4",

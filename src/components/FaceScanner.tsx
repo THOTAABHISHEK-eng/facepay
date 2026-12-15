@@ -12,81 +12,103 @@ type FaceScannerProps = {
 
 function normalizeVector(vec: Float32Array): number[] {
   let sumSq = 0;
-  for (let i = 0; i < vec.length; i++) {
-    sumSq += vec[i] * vec[i];
-  }
+  for (let i = 0; i < vec.length; i++) sumSq += vec[i] * vec[i];
   const norm = Math.sqrt(sumSq) || 1;
   return Array.from(vec, (v) => v / norm);
 }
 
-export default function FaceScanner({
-  onCapture,
-  buttonLabel = 'Scan Face',
-  autoStart = false,
-  disabled = false,
-  samples = 1,
-}: FaceScannerProps) {
+function distance(a: { x: number; y: number }, b: { x: number; y: number }) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function eyeAspectRatio(points: { x: number; y: number }[]) {
+  return (distance(points[1], points[5]) + distance(points[2], points[4])) / (2 * distance(points[0], points[3]));
+}
+
+export default function FaceScanner({ onCapture, buttonLabel = 'Scan Face', autoStart = false, disabled = false, samples = 1 }: FaceScannerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const faceApiRef = useRef<typeof import('@vladmandic/face-api') | null>(null);
-
+  const livenessFrameRef = useRef<number | null>(null);
+  const blinkClosedRef = useRef(false);
+  const blinkSeenRef = useRef(false);
   const [modelsLoaded, setModelsLoaded] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [blinkSeen, setBlinkSeen] = useState(false);
+  const [facePresent, setFacePresent] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const stopCamera = useCallback(() => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
+    if (livenessFrameRef.current !== null) cancelAnimationFrame(livenessFrameRef.current);
+    livenessFrameRef.current = null;
+    if (streamRef.current) streamRef.current.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
     setCameraActive(false);
+    setFacePresent(false);
+  }, []);
+
+  const startLivenessLoop = useCallback(() => {
+    const tick = async () => {
+      if (!faceApiRef.current || !videoRef.current || videoRef.current.readyState < 2) {
+        livenessFrameRef.current = requestAnimationFrame(tick);
+        return;
+      }
+      try {
+        const faceapi = faceApiRef.current;
+        const detection = await faceapi.detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 })).withFaceLandmarks();
+        setFacePresent(Boolean(detection));
+        if (detection) {
+          const landmarks = detection.landmarks;
+          const ear = (eyeAspectRatio(landmarks.getLeftEye()) + eyeAspectRatio(landmarks.getRightEye())) / 2;
+          if (ear < 0.22) blinkClosedRef.current = true;
+          if (blinkClosedRef.current && ear >= 0.24) {
+            blinkClosedRef.current = false;
+            blinkSeenRef.current = true;
+            setBlinkSeen(true);
+          }
+        }
+      } catch {
+        // Live liveness detection is best-effort while the camera is running.
+      }
+      livenessFrameRef.current = requestAnimationFrame(tick);
+    };
+    livenessFrameRef.current = requestAnimationFrame(tick);
   }, []);
 
   const startCamera = useCallback(async () => {
     setError(null);
     try {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error('Camera access is not supported in this browser.');
-      }
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 } },
-        audio: false,
-      });
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera access is not supported in this browser.');
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 } }, audio: false });
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
       }
+      blinkClosedRef.current = false;
+      blinkSeenRef.current = false;
+      setBlinkSeen(false);
       setCameraActive(true);
+      startLivenessLoop();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to access camera. Please allow camera permissions.'
-      );
+      setError(err instanceof Error ? err.message : 'Unable to access camera. Please allow camera permissions.');
     }
-  }, []);
+  }, [startLivenessLoop]);
 
   useEffect(() => {
     let cancelled = false;
     async function loadModels() {
       try {
         const faceapi = await import('@vladmandic/face-api');
-        await Promise.all([
-          faceapi.nets.tinyFaceDetector.loadFromUri('/models'),
-          faceapi.nets.faceLandmark68Net.loadFromUri('/models'),
-          faceapi.nets.faceRecognitionNet.loadFromUri('/models'),
-        ]);
+        await Promise.all([faceapi.nets.tinyFaceDetector.loadFromUri('/models'), faceapi.nets.faceLandmark68Net.loadFromUri('/models'), faceapi.nets.faceRecognitionNet.loadFromUri('/models')]);
         if (!cancelled) {
           faceApiRef.current = faceapi;
           setModelsLoaded(true);
         }
       } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Failed to load face recognition models.');
-        }
+        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load face recognition models.');
       }
     }
     loadModels();
@@ -97,44 +119,24 @@ export default function FaceScanner({
   }, [stopCamera]);
 
   useEffect(() => {
-    if (autoStart && modelsLoaded && !cameraActive) {
-      startCamera();
-    }
+    if (autoStart && modelsLoaded && !cameraActive) startCamera();
   }, [autoStart, modelsLoaded, cameraActive, startCamera]);
 
   const handleScan = async () => {
     if (!faceApiRef.current || !videoRef.current || !cameraActive) return;
     setScanning(true);
     setError(null);
-
     try {
       const faceapi = faceApiRef.current;
       const count = Math.max(1, samples);
       const sum = new Float32Array(128);
-
       for (let s = 0; s < count; s++) {
-        if (s > 0) {
-          await new Promise((r) => setTimeout(r, 150));
-        }
-        const detection = await faceapi
-          .detectSingleFace(
-            videoRef.current,
-            new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 })
-          )
-          .withFaceLandmarks()
-          .withFaceDescriptor();
-
-        if (!detection) {
-          throw new Error('No face detected. Center your face in good lighting and try again.');
-        }
-
-        for (let i = 0; i < 128; i++) {
-          sum[i] += detection.descriptor[i];
-        }
+        if (s > 0) await new Promise((r) => setTimeout(r, 150));
+        const detection = await faceapi.detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 })).withFaceLandmarks().withFaceDescriptor();
+        if (!detection) throw new Error('No face detected. Center your face in the circle and try again.');
+        for (let i = 0; i < 128; i++) sum[i] += detection.descriptor[i];
       }
-
-      const embedding = normalizeVector(sum);
-      await onCapture(embedding);
+      await onCapture(normalizeVector(sum));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Face scan failed.');
     } finally {
@@ -144,63 +146,15 @@ export default function FaceScanner({
 
   return (
     <div className="space-y-4">
-      <div className="relative overflow-hidden rounded-xl border border-slate-700 bg-slate-950 aspect-[4/3] flex items-center justify-center">
-        <video
-          ref={videoRef}
-          playsInline
-          muted
-          className={`h-full w-full object-cover -scale-x-100 ${cameraActive ? 'block' : 'hidden'}`}
-        />
-        {!cameraActive && (
-          <div className="p-6 text-center text-sm text-slate-400">
-            {modelsLoaded
-              ? 'Camera is off. Click "Start Camera" to scan.'
-              : 'Loading face recognition models...'}
-          </div>
-        )}
-        {cameraActive && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <div className="h-44 w-36 rounded-2xl border-2 border-cyan-400/60" />
-          </div>
-        )}
+      <div className="relative aspect-[4/3] overflow-hidden rounded-xl border border-slate-700 bg-slate-950">
+        <video ref={videoRef} playsInline muted className={`h-full w-full object-cover -scale-x-100 ${cameraActive ? 'block' : 'hidden'}`} />
+        {!cameraActive && <div className="flex h-full items-center justify-center p-6 text-center text-sm text-slate-400">{modelsLoaded ? 'Camera is off. Click “Start Camera” to scan.' : 'Loading face recognition models...'}</div>}
+        {cameraActive && <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3"><div className={`h-48 w-48 rounded-full border-4 transition ${facePresent ? 'border-emerald-400 shadow-[0_0_30px_rgba(52,211,153,0.35)]' : 'border-cyan-400/70'}`} /><div className="rounded-full bg-slate-950/75 px-3 py-1 text-xs text-white backdrop-blur">{facePresent ? (blinkSeen ? 'Liveness confirmed · face centered' : 'Blink once to confirm liveness') : 'Place your face inside the circle'}</div></div>}
       </div>
-
-      {error && (
-        <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300">
-          {error}
-        </div>
-      )}
-
+      {cameraActive && <div className="flex items-center justify-between text-xs"><span className={facePresent ? 'text-emerald-400' : 'text-slate-500'}>{facePresent ? '● Face detected' : '○ Searching for face'}</span><span className={blinkSeen ? 'text-emerald-400' : 'text-amber-300'}>{blinkSeen ? '✓ Blink detected' : 'Blink check pending'}</span></div>}
+      {error && <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300">{error}</div>}
       <div className="flex gap-3">
-        {!cameraActive ? (
-          <button
-            type="button"
-            disabled={!modelsLoaded || disabled}
-            onClick={startCamera}
-            className="flex-1 rounded-lg border border-slate-700 bg-slate-800 py-3 text-sm font-semibold text-white transition hover:border-cyan-500 disabled:opacity-50"
-          >
-            {modelsLoaded ? 'Start Camera' : 'Loading Models...'}
-          </button>
-        ) : (
-          <>
-            <button
-              type="button"
-              disabled={scanning || disabled}
-              onClick={handleScan}
-              className="flex-1 rounded-lg bg-cyan-500 py-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-50"
-            >
-              {scanning ? 'Scanning...' : buttonLabel}
-            </button>
-            <button
-              type="button"
-              disabled={scanning}
-              onClick={stopCamera}
-              className="rounded-lg border border-slate-700 px-4 py-3 text-sm text-slate-300 hover:bg-slate-800"
-            >
-              Stop
-            </button>
-          </>
-        )}
+        {!cameraActive ? <button type="button" disabled={!modelsLoaded || disabled} onClick={startCamera} className="flex-1 rounded-lg border border-slate-700 bg-slate-800 py-3 text-sm font-semibold text-white transition hover:border-cyan-500 disabled:opacity-50">{modelsLoaded ? 'Start Camera' : 'Loading Models...'}</button> : <><button type="button" disabled={scanning || disabled} onClick={handleScan} className="flex-1 rounded-lg bg-cyan-500 py-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-50">{scanning ? 'Scanning...' : buttonLabel}</button><button type="button" disabled={scanning} onClick={stopCamera} className="rounded-lg border border-slate-700 px-4 py-3 text-sm text-slate-300 hover:bg-slate-800">Stop</button></>}
       </div>
     </div>
   );
