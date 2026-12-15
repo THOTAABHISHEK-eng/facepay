@@ -81,6 +81,10 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Scan Face', auto
     setError(null);
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera access is not supported in this browser.');
+      const host = window.location.hostname;
+      if (!window.isSecureContext && host !== 'localhost' && host !== '127.0.0.1') {
+        throw new Error('Camera requires HTTPS. Open FacePay at http://localhost:3000 or use an HTTPS URL.');
+      }
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 } }, audio: false });
       streamRef.current = stream;
       if (videoRef.current) {
@@ -93,7 +97,10 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Scan Face', auto
       setCameraActive(true);
       startLivenessLoop();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to access camera. Please allow camera permissions.');
+      if (err instanceof DOMException && err.name === 'NotAllowedError') setError('Camera permission was denied. Allow camera access for this site, then refresh the page.');
+      else if (err instanceof DOMException && err.name === 'NotFoundError') setError('No camera was found. Connect a webcam and try again.');
+      else if (err instanceof DOMException && err.name === 'NotReadableError') setError('The camera is busy in another app. Close Zoom, Teams, Camera, or other tabs and try again.');
+      else setError(err instanceof Error ? err.message : 'Unable to access camera. Please allow camera permissions.');
     }
   }, [startLivenessLoop]);
 
