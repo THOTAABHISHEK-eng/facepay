@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createBrowserSupa, type Profile, type TransactionSummary, type Wallet } from '@/lib/supabase';
 import FaceScanner from '@/components/FaceScanner';
+import HandGestureScanner, { type GestureResult } from '@/components/HandGestureScanner';
 
 type FaceMatch = {
   user_id: string;
@@ -37,11 +38,14 @@ export default function CustomerDashboard() {
 
   const [recipientFacepayId, setRecipientFacepayId] = useState('FP-');
   const [amount, setAmount] = useState('');
+  const [gestureMode, setGestureMode] = useState(false);
+  const [gestureVerified, setGestureVerified] = useState(false);
   const [sending, setSending] = useState(false);
 
   const [pendingPayment, setPendingPayment] = useState<{
     recipientId: string;
     amount: number;
+    gestureVerified: boolean;
   } | null>(null);
   const [approvingFace, setApprovingFace] = useState(false);
   const [approvalAttempts, setApprovalAttempts] = useState(0);
@@ -51,6 +55,12 @@ export default function CustomerDashboard() {
   const [faceMatches, setFaceMatches] = useState<FaceMatch[]>([]);
   const [faceMatchConfidence, setFaceMatchConfidence] = useState<number | null>(null);
   const [matchingFace, setMatchingFace] = useState(false);
+
+  const handleGesture = useCallback((gesture: GestureResult) => {
+    if (!gestureMode || !gesture.stable || gesture.amount <= 0) return;
+    setAmount(String(gesture.amount));
+    setGestureVerified(true);
+  }, [gestureMode]);
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -166,7 +176,12 @@ export default function CustomerDashboard() {
       return;
     }
 
-    setPendingPayment({ recipientId: trimmedId, amount: parsedAmount });
+    if (gestureMode && !gestureVerified) {
+      setError('Hold a valid hand gesture steady until it is marked Ready.');
+      return;
+    }
+
+    setPendingPayment({ recipientId: trimmedId, amount: parsedAmount, gestureVerified: gestureMode && gestureVerified });
   };
 
   const handleApprovePaymentWithFace = async (embedding: number[]) => {
@@ -209,6 +224,7 @@ export default function CustomerDashboard() {
         amount: pendingPayment.amount,
         idempotency_key: idempotencyKey,
         face_match_confidence: faceMatchConfidence ?? similarity,
+        gesture_verified: pendingPayment.gestureVerified,
       });
 
       if (rpcError) throw rpcError;
@@ -223,6 +239,7 @@ export default function CustomerDashboard() {
       setRecipientFacepayId('FP-');
       setAmount('');
       setFaceMatchConfidence(null);
+      setGestureVerified(false);
       await loadDashboard();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Face approval failed.');
@@ -387,17 +404,34 @@ export default function CustomerDashboard() {
             </div>
 
             <div>
-              <label className="mb-2 block text-sm text-slate-300">Amount (FPC)</label>
+              <div className="mb-2 flex items-center justify-between gap-3">
+                <label className="block text-sm text-slate-300">Amount (FPC)</label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGestureMode((enabled) => !enabled);
+                    setGestureVerified(false);
+                    if (!gestureMode) setAmount('');
+                  }}
+                  className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${gestureMode ? 'border-emerald-400/50 bg-emerald-400/10 text-emerald-300' : 'border-slate-700 text-slate-400 hover:border-emerald-400'}`}
+                >
+                  {gestureMode ? 'Gesture-only ON' : 'Use hand gesture'}
+                </button>
+              </div>
               <input
                 required
                 type="number"
                 min={1}
                 step={1}
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                placeholder="Amount"
-                className="w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-3 text-white placeholder-slate-500"
+                onChange={(e) => {
+                  if (!gestureMode) setAmount(e.target.value);
+                }}
+                readOnly={gestureMode}
+                placeholder={gestureMode ? 'Show fingers to set amount' : 'Amount'}
+                className={`w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-3 text-white placeholder-slate-500 ${gestureMode ? 'cursor-not-allowed text-emerald-300' : ''}`}
               />
+              {gestureMode && <p className="mt-2 text-xs text-emerald-300">1–4 fingers = 10/20/30/40 FPC · open palm = <strong>100 FPC</strong>. Hold steady until Ready.</p>}
             </div>
 
             <button
@@ -449,6 +483,18 @@ export default function CustomerDashboard() {
               </div>
             )}
           </div>
+        </section>
+
+        <section className="rounded-2xl border border-emerald-500/20 bg-slate-900 p-6">
+          <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-widest text-emerald-300">Palm recognition</p>
+              <h2 className="mt-1 text-xl font-bold">Gesture Payment Controls</h2>
+              <p className="mt-1 max-w-2xl text-sm text-slate-400">Show your palm to the camera. The live landmarks identify your finger count and the selected amount is displayed before you approve the payment.</p>
+            </div>
+            <span className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3 py-1 text-xs text-emerald-300">MediaPipe hand landmarks</span>
+          </div>
+          <HandGestureScanner onGesture={handleGesture} disabled={sending} />
         </section>
 
         <section className="grid gap-6 lg:grid-cols-2">
