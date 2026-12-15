@@ -15,6 +15,7 @@
 - **Circular Face Liveness UI**: Face scanning shows a circular guide, live face detection status, and blink feedback before capture.
 - **Air-Writing Payments**: During customer registration, users choose one finish action—thumbs-up, closed fist, or hold hand still. They can later write an amount such as `100` in the air with their index finger; MediaPipe tracks the trail and browser OCR reads the digits before face approval.
 - **Aadhaar-Style Face Liveness UI**: Face scanning uses a vertical face-shaped oval, live face detection, and blink feedback.
+- **Three-Factor Payment Approval**: Customer transfers now require the selected air-writing finish gesture, an open-palm verification holding eight highlighted palm points steady, and face/blink verification before the transfer RPC is called.
 - **Atomic Debit & Credit Ledger**: Transfers run inside `transfer_fpc` with row-level wallet locks (`FOR UPDATE`), idempotency keys, and paired `debit` + `credit` entries in `ledger_entries`.
 - **Demo Starting Balance**: Newly registered accounts automatically receive **1,000 FPC** via the `handle_new_user` trigger.
 
@@ -75,7 +76,7 @@ NEXT_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
 ```
 
-The air-writing scanner loads the MediaPipe hand-landmarker WASM/model and Tesseract OCR worker in the browser. Camera permission and an internet connection are required for face and air-writing scanning. Run `supabase/migrations/20241014_payment_finish_gesture.sql` on an existing Supabase database before using the saved registration preference.
+The air-writing and palm scanners use the MediaPipe hand-landmarker model and WASM runtime served from `public/models/hand_landmarker.task` and `public/mediapipe/wasm`, with a CPU fallback when browser GPU support is unavailable. Tesseract OCR is loaded for air-written digits. Camera permission is required. Run `supabase/migrations/20241014_payment_finish_gesture.sql` on an existing Supabase database before using the saved registration preference.
 
 ### 4. Start the App
 ```powershell

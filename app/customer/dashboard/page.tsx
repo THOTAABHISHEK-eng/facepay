@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { createBrowserSupa, type Profile, type TransactionSummary, type Wallet } from '@/lib/supabase';
 import FaceScanner from '@/components/FaceScanner';
 import AirWritingScanner, { type FinishGesture } from '@/components/AirWritingScanner';
+import PalmVerificationScanner from '@/components/PalmVerificationScanner';
 
 type FaceMatch = {
   user_id: string;
@@ -40,6 +41,7 @@ export default function CustomerDashboard() {
   const [amount, setAmount] = useState('');
   const [gestureMode, setGestureMode] = useState(false);
   const [gestureVerified, setGestureVerified] = useState(false);
+  const [palmVerified, setPalmVerified] = useState(false);
   const [updatingFinishGesture, setUpdatingFinishGesture] = useState(false);
   const [sending, setSending] = useState(false);
 
@@ -194,16 +196,21 @@ export default function CustomerDashboard() {
       return;
     }
 
-    if (gestureMode && !gestureVerified) {
-      setError('Hold a valid hand gesture steady until it is marked Ready.');
+    if (!gestureMode || !gestureVerified) {
+      setError('Turn on air-writing, write the amount, and finish it with your selected hand gesture.');
       return;
     }
 
-    setPendingPayment({ recipientId: trimmedId, amount: parsedAmount, gestureVerified: gestureMode && gestureVerified });
+    setPalmVerified(false);
+    setPendingPayment({ recipientId: trimmedId, amount: parsedAmount, gestureVerified: true });
   };
 
   const handleApprovePaymentWithFace = async (embedding: number[]) => {
     if (!pendingPayment || !profile) return;
+    if (!palmVerified) {
+      setError('Verify your open palm and all 8 palm points before face approval.');
+      return;
+    }
     setApprovingFace(true);
     setSending(true);
     setError(null);
@@ -251,13 +258,14 @@ export default function CustomerDashboard() {
       }
 
       setStatusMsg(
-        `Approved by face (${(similarity * 100).toFixed(0)}% match). Sent ${data.amount} FPC to ${data.recipient_facepay_id}. New balance: ${data.sender_balance} FPC.`
+        `Approved by gesture + palm (8 points) + face (${(similarity * 100).toFixed(0)}% match). Sent ${data.amount} FPC to ${data.recipient_facepay_id}. New balance: ${data.sender_balance} FPC.`
       );
       setPendingPayment(null);
       setRecipientFacepayId('FP-');
       setAmount('');
       setFaceMatchConfidence(null);
       setGestureVerified(false);
+      setPalmVerified(false);
       await loadDashboard();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Face approval failed.');
@@ -588,7 +596,7 @@ export default function CustomerDashboard() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
-              <h3 className="text-xl font-bold">Approve Payment by Face</h3>
+              <h3 className="text-xl font-bold">Approve Payment with Palm + Face</h3>
               <button
                 type="button"
                 disabled={approvingFace}
@@ -600,20 +608,24 @@ export default function CustomerDashboard() {
             </div>
             <p className="text-sm text-slate-300">
               Sending <span className="font-bold text-cyan-400">{pendingPayment.amount} FPC</span> to{' '}
-              <span className="font-mono text-white">{pendingPayment.recipientId}</span>. Scan your
-              own face to authorize this transfer.
+              <span className="font-mono text-white">{pendingPayment.recipientId}</span>. Complete the
+              selected hand gesture, verify your open palm (8 points), then scan your face and blink.
             </p>
             {error && (
               <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300">
                 {error}
               </div>
             )}
-            <FaceScanner
-              autoStart
-              disabled={approvingFace}
-              buttonLabel={approvingFace ? 'Verifying & Sending...' : 'Verify Face & Send FPC'}
-              onCapture={handleApprovePaymentWithFace}
-            />
+            {!palmVerified ? (
+              <PalmVerificationScanner onVerified={() => setPalmVerified(true)} disabled={approvingFace} />
+            ) : (
+              <FaceScanner
+                autoStart
+                disabled={approvingFace}
+                buttonLabel={approvingFace ? 'Verifying & Sending...' : 'Verify Face & Send FPC'}
+                onCapture={handleApprovePaymentWithFace}
+              />
+            )}
           </div>
         </div>
       )}
