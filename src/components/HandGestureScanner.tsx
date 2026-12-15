@@ -85,6 +85,8 @@ export default function HandGestureScanner({ onGesture, disabled = false }: Hand
     const canvas = canvasRef.current;
     const landmarker = landmarkerRef.current;
     if (!video || !canvas || !landmarker || video.readyState < 2) {
+      // Intentional self-scheduling camera frame loop; stopCamera cancels the pending frame.
+      // eslint-disable-next-line react-hooks/immutability
       rafRef.current = requestAnimationFrame(scanFrame);
       return;
     }

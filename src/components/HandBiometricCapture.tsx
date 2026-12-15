@@ -103,6 +103,8 @@ export default function HandBiometricCapture({ onCapture, disabled = false, butt
         latestRef.current = null;
       }
     }
+    // Intentional self-scheduling camera frame loop; stop() cancels the pending frame.
+    // eslint-disable-next-line react-hooks/immutability
     rafRef.current = requestAnimationFrame(scan);
   }, []);
 

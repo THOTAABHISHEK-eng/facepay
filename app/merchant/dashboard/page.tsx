@@ -56,6 +56,8 @@ export default function MerchantDashboard() {
   }, [router]);
 
   useEffect(() => {
+    // This starts async Supabase hydration; state updates happen after the network reads.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadDashboard();
   }, [loadDashboard]);
 

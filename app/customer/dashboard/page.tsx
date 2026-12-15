@@ -8,6 +8,7 @@ import FaceScanner from '@/components/FaceScanner';
 import HandGestureScanner, { type GestureResult } from '@/components/HandGestureScanner';
 import HandBiometricCapture, { type HandCapture, type HandGestureId } from '@/components/HandBiometricCapture';
 import AirWriteAmount from '@/components/AirWriteAmount';
+import { isPaymentApprovalReady } from '@/lib/paymentApproval';
 
 type FaceMatch = {
   user_id: string;
@@ -120,6 +121,8 @@ export default function CustomerDashboard() {
   }, [router]);
 
   useEffect(() => {
+    // This starts async Supabase hydration; its state updates happen after the network reads.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadDashboard();
   }, [loadDashboard]);
 
@@ -129,6 +132,8 @@ export default function CustomerDashboard() {
     if (saved) {
       const ts = Number(saved);
       if (Number.isFinite(ts) && ts > Date.now()) {
+        // Hydrate a persisted cooldown from browser storage after the account profile loads.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setCooldownUntil(ts);
       } else {
         localStorage.removeItem(`facepay_cooldown_${profile.id}`);
@@ -138,6 +143,8 @@ export default function CustomerDashboard() {
 
   useEffect(() => {
     if (!cooldownUntil) {
+      // Reset the derived countdown when the persisted deadline is absent.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setCooldownRemainingSec(0);
       return;
     }
@@ -207,7 +214,8 @@ export default function CustomerDashboard() {
   };
 
   const handleApprovePaymentWithFace = async (embedding: number[]) => {
-    if (!pendingPayment || !profile || !palmVerified || !palmProof) return;
+    if (!isPaymentApprovalReady({ pendingPayment, profile, palmVerified, palmProof })
+      || !pendingPayment || !profile || !palmVerified || !palmProof) return;
     setApprovingFace(true);
     setSending(true);
     setError(null);
@@ -390,6 +398,7 @@ export default function CustomerDashboard() {
 
             <div>
               <label className="mb-2 block text-sm text-slate-300">Recipient FacePay ID</label>
+              {faceMatchConfidence !== null && <p className="mb-2 text-xs text-emerald-300">Recipient face match: {(faceMatchConfidence * 100).toFixed(1)}%</p>}
               <input
                 required
                 value={recipientFacepayId}

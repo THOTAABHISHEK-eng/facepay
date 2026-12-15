@@ -123,6 +123,8 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Scan Face', auto
   }, [stopCamera]);
 
   useEffect(() => {
+    // Auto-start intentionally requests camera access once the model is ready.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (autoStart && modelsLoaded && !cameraActive) startCamera();
   }, [autoStart, modelsLoaded, cameraActive, startCamera]);
 

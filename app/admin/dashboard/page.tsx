@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { createBrowserSupa } from "@/lib/supabase";
 
 export default function AdminDashboard() {
@@ -25,7 +25,7 @@ export default function AdminDashboard() {
     });
   };
 
-  const fetchAdminData = async () => {
+  const fetchAdminData = useCallback(async () => {
     const supabase = createBrowserSupa();
     const { data: { user} } = await supabase.auth.getUser();
 
@@ -47,7 +47,7 @@ export default function AdminDashboard() {
       setError(err instanceof Error ? err.message : "Unknown error occurred");
       setLoading(false);
     }
-  };
+  }, []);
 
   const filteredUsers = users.filter((user) => {
     const matchesSearch =
@@ -86,7 +86,7 @@ export default function AdminDashboard() {
     }
 
     verifyAdmin();
-  }, []);
+  }, [fetchAdminData]);
 
   const userNameMap = new Map(
     users.map((u) => [u.id, u.business_name || u.full_name || u.email || u.id])
@@ -142,6 +142,9 @@ return (
             • Administrator
           </span>
         </div>
+
+        {notice && <div role="alert" className="mb-6 rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-200">{notice}</div>}
+        {loading && <p className="mb-6 text-sm text-slate-400">Loading admin data…</p>}
 
         <section className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
           <div className="rounded-2xl border border-slate-800 bg-[#101a2e] p-6">

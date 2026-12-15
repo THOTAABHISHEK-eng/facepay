@@ -1,6 +1,6 @@
 # FacePay
 
-> **Quick Navigation:** [About Project](#about-project) · [Tech Stack](#tech-stack) · [Node Modules](#node-modules) · [Running Instructions](#running-instructions) · [Demo Accounts](#demo-accounts)
+> **Quick Navigation:** [About Project](#about-project) · [Tech Stack](#tech-stack) · [Node Modules](#node-modules) · [Running Instructions](#running-instructions) · [Testing](#testing) · [Demo Accounts](#demo-accounts)
 
 ---
 
@@ -24,7 +24,7 @@
 
 | Layer | Technology |
 | --- | --- |
-| **Framework** | Next.js 14 (App Router) + React 18 |
+| **Framework** | Next.js 16 (App Router) + React 19 |
 | **Language** | TypeScript 5 |
 | **Styling** | Tailwind CSS v4 |
 | **Backend & Database** | Supabase (Auth, PostgreSQL, Row-Level Security, PL/pgSQL RPCs) |
@@ -92,6 +92,11 @@ Open `http://localhost:3000`.
 - `npm run build` — Builds the production bundle.
 - `npm run start` — Runs the production server.
 - `npm run lint` — Runs ESLint.
+- `npm test` — Runs the Vitest unit tests.
+
+## Testing
+
+Run `npm test`, `npm run lint`, `npx tsc --noEmit`, and `npm run build` before submitting changes. The current unit tests cover digit recognition (0–9), separate-stroke entry such as `100`, input limits, and required hand-pose/payment approval prerequisites.
 
 ---
 
