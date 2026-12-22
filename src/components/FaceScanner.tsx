@@ -25,7 +25,10 @@ function eyeAspectRatio(points: { x: number; y: number }[]) {
   return (distance(points[1], points[5]) + distance(points[2], points[4])) / (2 * distance(points[0], points[3]));
 }
 
-export default function FaceScanner({ onCapture, buttonLabel = 'Capture face', disabled = false, samples = 1 }: FaceScannerProps) {
+/** Consecutive detected frames required before automatic capture starts. */
+const AUTO_CAPTURE_STABLE_FRAMES = 8;
+
+export default function FaceScanner({ onCapture, buttonLabel = 'Start face scan', disabled = false, samples = 1 }: FaceScannerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const faceApiRef = useRef<typeof import('@vladmandic/face-api') | null>(null);
@@ -35,6 +38,8 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Capture face', d
   const startRequestRef = useRef(0);
   const blinkClosedRef = useRef(false);
   const blinkSeenRef = useRef(false);
+  const stableFaceFramesRef = useRef(0);
+  const scanningRef = useRef(false);
   const [modelsLoaded, setModelsLoaded] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -46,6 +51,7 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Capture face', d
     // Cancel any in-flight getUserMedia()/play() request as well.
     startRequestRef.current += 1;
     cameraActiveRef.current = false;
+    stableFaceFramesRef.current = 0;
     if (livenessFrameRef.current !== null) cancelAnimationFrame(livenessFrameRef.current);
     livenessFrameRef.current = null;
     if (streamRef.current) streamRef.current.getTracks().forEach((track) => track.stop());
@@ -62,6 +68,36 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Capture face', d
   }, []);
 
   useStopCameraWhenHidden(stopCamera);
+
+  const handleScan = useCallback(async () => {
+    if (!faceApiRef.current || !videoRef.current || !cameraActiveRef.current || scanningRef.current) return;
+    scanningRef.current = true;
+    setScanning(true);
+    setError(null);
+    try {
+      const faceapi = faceApiRef.current;
+      const count = Math.max(1, samples);
+      const sum = new Float32Array(128);
+      for (let s = 0; s < count; s++) {
+        if (s > 0) await new Promise((resolve) => setTimeout(resolve, 150));
+        if (!cameraActiveRef.current || !videoRef.current) throw new Error('Camera stopped before capture finished.');
+        const detection = await faceapi
+          .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 }))
+          .withFaceLandmarks()
+          .withFaceDescriptor();
+        if (!detection) throw new Error('No face detected. Center your face in the outline and try again.');
+        for (let i = 0; i < 128; i++) sum[i] += detection.descriptor[i];
+      }
+      await onCapture(normalizeVector(sum));
+    } catch (err) {
+      if (mountedRef.current) setError(err instanceof Error ? err.message : 'Face scan failed.');
+    } finally {
+      // Capture attempt is finished (success or failure): turn the camera off.
+      scanningRef.current = false;
+      stopCamera();
+      if (mountedRef.current) setScanning(false);
+    }
+  }, [onCapture, samples, stopCamera]);
 
   const startLivenessLoop = useCallback(() => {
     const tick = async () => {
@@ -83,7 +119,12 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Capture face', d
           livenessFrameRef.current = null;
           return;
         }
-        setFacePresent(Boolean(detection));
+        if (scanningRef.current) {
+          livenessFrameRef.current = null;
+          return;
+        }
+        const present = Boolean(detection);
+        setFacePresent(present);
         if (detection) {
           const landmarks = detection.landmarks;
           const ear = (eyeAspectRatio(landmarks.getLeftEye()) + eyeAspectRatio(landmarks.getRightEye())) / 2;
@@ -93,17 +134,28 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Capture face', d
             blinkSeenRef.current = true;
             setBlinkSeen(true);
           }
+          stableFaceFramesRef.current += 1;
+          if (stableFaceFramesRef.current >= AUTO_CAPTURE_STABLE_FRAMES) {
+            stableFaceFramesRef.current = 0;
+            // Capture starts automatically once the face is stable for a short moment.
+            void handleScan();
+            livenessFrameRef.current = null;
+            return;
+          }
+        } else {
+          stableFaceFramesRef.current = 0;
         }
       } catch {
+        stableFaceFramesRef.current = 0;
         // The blink cue is a best-effort visual capture cue only; it is not
         // certified liveness proof and never authorizes a payment. The server
         // compares the captured embedding with the enrolled template.
       }
-      if (cameraActiveRef.current) livenessFrameRef.current = requestAnimationFrame(tick);
+      if (cameraActiveRef.current && !scanningRef.current) livenessFrameRef.current = requestAnimationFrame(tick);
       else livenessFrameRef.current = null;
     };
     livenessFrameRef.current = requestAnimationFrame(tick);
-  }, []);
+  }, [handleScan]);
 
   const startCamera = useCallback(async () => {
     const requestId = startRequestRef.current + 1;
@@ -137,8 +189,11 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Capture face', d
         return;
       }
       cameraActiveRef.current = true;
+      scanningRef.current = false;
+      stableFaceFramesRef.current = 0;
       blinkClosedRef.current = false;
       blinkSeenRef.current = false;
+      setScanning(false);
       setBlinkSeen(false);
       setCameraActive(true);
       startLivenessLoop();
@@ -185,41 +240,13 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Capture face', d
     };
   }, [stopCamera]);
 
-  const handleScan = async () => {
-    if (!faceApiRef.current || !videoRef.current || !cameraActiveRef.current) return;
-    setScanning(true);
-    setError(null);
-    try {
-      const faceapi = faceApiRef.current;
-      const count = Math.max(1, samples);
-      const sum = new Float32Array(128);
-      for (let s = 0; s < count; s++) {
-        if (s > 0) await new Promise((resolve) => setTimeout(resolve, 150));
-        if (!cameraActiveRef.current || !videoRef.current) throw new Error('Camera stopped before capture finished.');
-        const detection = await faceapi
-          .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 }))
-          .withFaceLandmarks()
-          .withFaceDescriptor();
-        if (!detection) throw new Error('No face detected. Center your face in the outline and try again.');
-        for (let i = 0; i < 128; i++) sum[i] += detection.descriptor[i];
-      }
-      await onCapture(normalizeVector(sum));
-    } catch (err) {
-      if (mountedRef.current) setError(err instanceof Error ? err.message : 'Face scan failed.');
-    } finally {
-      // Capture attempt is finished (success or failure): turn the camera off.
-      stopCamera();
-      if (mountedRef.current) setScanning(false);
-    }
-  };
-
   return (
     <div className="space-y-4">
       <div className="relative aspect-[4/3] overflow-hidden rounded-xl border border-line bg-ink">
         <video ref={videoRef} playsInline muted className={`h-full w-full -scale-x-100 object-cover ${cameraActive ? 'block' : 'hidden'}`} />
         {!cameraActive && (
           <div className="flex h-full items-center justify-center p-6 text-center text-sm text-soft-blue/80">
-            {modelsLoaded ? 'Camera is off. Start the camera to scan your face.' : 'Loading face recognition models…'}
+            {modelsLoaded ? 'Camera is off. Press Start face scan to scan automatically.' : 'Loading face recognition models…'}
           </div>
         )}
         {cameraActive && (
@@ -228,11 +255,11 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Capture face', d
               <path d="M110 10 C58 10 27 55 27 125 C27 197 60 277 110 290 C160 277 193 197 193 125 C193 55 162 10 110 10 Z" fill="none" stroke="currentColor" strokeWidth="4" strokeDasharray="9 5" />
             </svg>
             <div className="rounded-full bg-ink/80 px-3 py-1 text-xs text-white backdrop-blur">
-              {facePresent
-                ? blinkSeen
-                  ? 'Blink cue seen (visual cue only)'
-                  : 'Face centered · hold still and blink naturally'
-                : 'Place your face inside the face outline'}
+              {scanning
+                ? 'Capturing face and verifying automatically…'
+                : facePresent
+                  ? 'Face detected · hold still, scanning automatically'
+                  : 'Place your face inside the face outline'}
             </div>
           </div>
         )}
@@ -240,10 +267,10 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Capture face', d
       {cameraActive && (
         <div className="flex items-center justify-between gap-2 text-xs">
           <span className={facePresent ? 'font-semibold text-teal-strong' : 'text-muted'}>
-            {facePresent ? '● Face detected' : '○ Searching for face'}
+            {scanning ? '● Capturing face…' : facePresent ? '● Face detected · hold still' : '○ Searching for face'}
           </span>
           <span className={blinkSeen ? 'font-semibold text-teal-strong' : 'text-muted'}>
-            {blinkSeen ? 'Blink cue seen (visual cue only)' : 'Blink cue pending (visual cue only)'}
+            {blinkSeen ? 'Blink cue seen (visual cue only)' : 'Auto-capture is on'}
           </span>
         </div>
       )}
@@ -262,27 +289,17 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Capture face', d
             onClick={() => void startCamera()}
             className="flex-1 rounded-xl border border-line bg-surface py-3 text-sm font-semibold text-ink transition hover:border-brand/35 hover:bg-soft-blue disabled:opacity-50"
           >
-            {modelsLoaded ? 'Start face camera' : 'Loading models…'}
+            {modelsLoaded ? buttonLabel : 'Loading models…'}
           </button>
         ) : (
-          <>
-            <button
-              type="button"
-              disabled={scanning || disabled}
-              onClick={() => void handleScan()}
-              className="flex-1 rounded-xl bg-brand py-3 text-sm font-bold text-white transition hover:bg-brand-strong disabled:opacity-50"
-            >
-              {scanning ? 'Scanning...' : buttonLabel}
-            </button>
-            <button
-              type="button"
-              disabled={scanning}
-              onClick={stopCamera}
-              className="rounded-xl border border-line px-4 py-3 text-sm font-semibold text-muted hover:bg-canvas"
-            >
-              Stop
-            </button>
-          </>
+          <button
+            type="button"
+            disabled={scanning}
+            onClick={stopCamera}
+            className="w-full rounded-xl border border-line px-4 py-3 text-sm font-semibold text-muted transition hover:bg-canvas disabled:opacity-50"
+          >
+            {scanning ? 'Scanning automatically…' : 'Stop camera'}
+          </button>
         )}
       </div>
     </div>

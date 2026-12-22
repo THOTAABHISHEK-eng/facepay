@@ -700,7 +700,7 @@ export default function PaymentReviewPanel({
               </h4>
               <p className="mt-1 text-xs leading-5 text-muted">
                 {activeStep === 'face'
-                  ? 'Center your face and capture. Camera frames stay in your browser; only a 128-value numeric face embedding is sent to the server for comparison with your enrolled template. The blink cue is a visual capture cue only, not certified liveness detection.'
+                  ? 'Center your face and press Scan face. Capture starts automatically once your face is detected and steady. Camera frames stay in your browser; only a 128-value numeric face embedding is sent to the server for comparison with your enrolled template. The blink cue is a visual capture cue only, not certified liveness detection.'
                   : activeStep === 'palm'
                     ? 'Show a clearly open palm with all fingers extended and hold steady. 21 hand landmarks are sent to the server, which compares palm geometry with your enrolled descriptor. This is hand-landmark geometry, not palmprint or palm-vein recognition.'
                     : 'Show a deliberate thumbs-up or open palm and hold steady. The server classifies the gesture as the final one-time proof for this payment.'}
@@ -711,7 +711,7 @@ export default function PaymentReviewPanel({
               <FaceScanner
                 disabled={biometricBusy || busy}
                 samples={1}
-                buttonLabel={biometricBusy ? 'Verifying face…' : 'Verify face'}
+                buttonLabel={biometricBusy ? 'Verifying face…' : 'Scan face & verify'}
                 onCapture={handleFaceCapture}
               />
             )}

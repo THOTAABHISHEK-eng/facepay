@@ -327,8 +327,9 @@ export default function EnrollFacePage() {
                         {faceEnrolled ? 'Face template enrolled' : 'Step 1 · Enroll your face template'}
                       </h2>
                       <p className="mt-1 text-sm leading-6 text-muted">
-                        Position your face in the outline, then capture. Capturing again replaces your previous face
-                        template; only one face template is kept.
+                        Position your face in the outline and press Start face scan. Capture begins automatically once
+                        your face is steady; scanning again replaces your previous face template, and only one face
+                        template is kept.
                       </p>
                     </div>
                     <StatusPill tone={faceEnrolled ? 'success' : 'neutral'}>
@@ -388,7 +389,7 @@ export default function EnrollFacePage() {
                   <p className="text-sm leading-6 text-muted">
                     {faceMode === 'verify'
                       ? 'Self-check compares a new capture with your stored face template. The result is shown as match / no match only. It is informational and never authorizes a payment by itself.'
-                      : 'The camera stays off until you open the scanner and press “Start face camera”. Only the numeric 128-value embedding leaves your browser, and only after you press capture.'}
+                      : 'The camera stays off until you open the scanner and press “Start face scan”. Only the numeric 128-value embedding leaves your browser, and only after the automatic scan completes.'}
                   </p>
 
                   {faceScannerOpen ? (
@@ -400,10 +401,10 @@ export default function EnrollFacePage() {
                           faceBusy
                             ? 'Saving…'
                             : faceMode === 'verify'
-                              ? 'Capture & run self-check'
+                              ? 'Scan & run self-check'
                               : faceEnrolled
-                                ? 'Capture & replace face template'
-                                : 'Capture & save face template'
+                                ? 'Scan & replace face template'
+                                : 'Scan & save face template'
                         }
                         onCapture={handleFaceCapture}
                       />
@@ -436,7 +437,7 @@ export default function EnrollFacePage() {
                           : 'Open face enrollment camera'}
                       </button>
                       <span className="text-xs leading-5 text-muted">
-                        Camera stays off until you open the scanner and press its Start face camera button.
+                        Camera stays off until you open the scanner and press its Start face scan button.
                       </span>
                     </div>
                   )}
