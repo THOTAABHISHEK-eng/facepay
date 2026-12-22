@@ -1,14 +1,35 @@
 'use client';
 
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { createBrowserSupa } from '@/lib/supabase';
+import { apiGet } from '@/lib/client-api';
+import { resolvePostLoginPath } from '@/lib/validation';
+import type { MeResponse } from '@/lib/types';
+import {
+  Alert,
+  CheckIcon,
+  FacePayLogo,
+  LockIcon,
+  ShieldIcon,
+  SimulationBadge,
+  inputClass,
+  labelClass,
+  primaryButtonClass,
+  secondaryButtonClass,
+} from '@/components/ui';
 
-export default function UnifiedLogin() {
+function LoginContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const next = searchParams.get('next');
+  const linkError = searchParams.get('error') === 'link';
+  const justReset = searchParams.get('reset') === '1';
+
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -19,114 +40,185 @@ export default function UnifiedLogin() {
 
     try {
       const supabase = createBrowserSupa();
-      const { data, error: authError } = await supabase.auth.signInWithPassword({
-        email,
+      const { error: authError } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
         password,
       });
 
-      if (authError) throw authError;
-      if (!data.user) throw new Error('Unable to identify authenticated user.');
-
-      const { data: profile, error: profileError } = await supabase
-        .from('profiles')
-        .select('role, face_enrolled')
-        .eq('id', data.user.id)
-        .single();
-
-      if (profileError || !profile) {
-        await supabase.auth.signOut();
-        throw new Error('User profile not found.');
+      if (authError) {
+        const message = authError.message || '';
+        if (/invalid login credentials/i.test(message)) {
+          setError('Incorrect email or password.');
+        } else if (/email not confirmed/i.test(message)) {
+          setError('Confirm your email address using the link we sent, then sign in.');
+        } else if (/rate limit|too many/i.test(message)) {
+          setError('Too many sign-in attempts. Wait a moment and try again.');
+        } else {
+          setError(message || 'Sign in failed. Check your details and try again.');
+        }
+        return;
       }
 
-      if (profile.role === 'customer') {
-        router.push(profile.face_enrolled ? '/customer/dashboard' : '/enroll-face');
-      } else if (profile.role === 'merchant') {
-        router.push('/merchant/dashboard');
-      } else if (profile.role === 'admin') {
-        router.push('/admin/dashboard');
-      } else {
-        await supabase.auth.signOut();
-        throw new Error('Invalid account role.');
+      const me = await apiGet<MeResponse>('/api/me');
+      if (!me.ok) {
+        try {
+          await supabase.auth.signOut();
+        } catch {
+          // Session will expire on its own if sign-out cannot reach the server.
+        }
+        setError(me.message);
+        return;
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Login failed.');
+
+      router.replace(resolvePostLoginPath(me.data.profile.role, next));
+      router.refresh();
+    } catch {
+      setError('Could not sign in right now. Check your connection and try again.');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <main className="min-h-screen bg-slate-950 flex items-center justify-center p-6 text-white">
-      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/90 p-8 shadow-2xl shadow-cyan-950/20">
-        <div className="mb-6 flex items-center justify-between">
-          <Link href="/" className="text-xl font-extrabold tracking-tight">
-            Face<span className="text-cyan-400">Pay</span>
-          </Link>
-          <span className="rounded-full border border-slate-700 px-3 py-1 text-xs text-slate-400">
-            Sign In
-          </span>
+    <main id="main-content" className="flex flex-1 items-center justify-center px-4 py-10 sm:px-6">
+      <div className="grid w-full max-w-4xl overflow-hidden rounded-3xl border border-line bg-surface card-shadow lg:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)]">
+        <div className="p-6 sm:p-9">
+          <div className="mb-7 flex items-center justify-between gap-3">
+            <FacePayLogo />
+            <span className="rounded-full border border-line bg-canvas px-3 py-1 text-xs font-semibold text-muted">
+              Sign in
+            </span>
+          </div>
+
+          <h1 className="text-2xl font-bold tracking-tight text-ink">Welcome back</h1>
+          <p className="mt-1.5 text-sm leading-6 text-muted">
+            One sign-in for customer, merchant, and administrator accounts.
+          </p>
+
+          <div className="mt-5 space-y-3">
+            {linkError && (
+              <Alert tone="error">
+                That confirmation or recovery link is invalid or has expired. Request a new link and try again.
+              </Alert>
+            )}
+            {justReset && !linkError && (
+              <Alert tone="success">Your password was updated. Sign in with your new password.</Alert>
+            )}
+            {error && <Alert tone="error">{error}</Alert>}
+          </div>
+
+          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+            <div>
+              <label htmlFor="login-email" className={labelClass}>
+                Email
+              </label>
+              <input
+                id="login-email"
+                name="email"
+                type="email"
+                required
+                autoComplete="username"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className={inputClass}
+              />
+            </div>
+
+            <div>
+              <div className="flex items-baseline justify-between gap-3">
+                <label htmlFor="login-password" className={labelClass}>
+                  Password
+                </label>
+                <Link href="/forgot-password" className="mb-1.5 text-xs font-semibold text-brand hover:underline">
+                  Forgot password?
+                </Link>
+              </div>
+              <div className="relative">
+                <input
+                  id="login-password"
+                  name="password"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Your password"
+                  className={`${inputClass} pr-20`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((value) => !value)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg px-2 py-1 text-xs font-semibold text-muted hover:bg-canvas hover:text-ink"
+                >
+                  {showPassword ? 'Hide' : 'Show'}
+                </button>
+              </div>
+            </div>
+
+            <button type="submit" disabled={loading} className={`${primaryButtonClass} w-full`}>
+              {loading ? 'Signing in…' : 'Sign in'}
+            </button>
+          </form>
+
+          <p className="mt-6 text-center text-sm text-muted">
+            New to FacePay?{' '}
+            <Link href="/register" className="font-semibold text-brand hover:underline">
+              Create an account
+            </Link>
+          </p>
+          <p className="mt-3 text-center text-xs leading-5 text-muted">
+            Administrator accounts are created by the operator only; they cannot be registered here.
+          </p>
         </div>
 
-        <h1 className="text-2xl font-bold">Welcome back</h1>
-        <p className="mt-1 text-sm text-slate-400">
-          Sign in with your account credentials to continue.
-        </p>
-
-        {error && (
-          <div className="mt-4 rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300">
-            {error}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+        <aside className="brand-gradient hidden flex-col justify-between p-8 text-white lg:flex">
           <div>
-            <label className="mb-2 block text-sm font-medium text-slate-300">
-              Username (Email)
-            </label>
-            <input
-              type="email"
-              required
-              autoComplete="username"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="Username / Email"
-              className="w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-3 text-white placeholder-slate-500 outline-none focus:border-cyan-400"
-            />
+            <span className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold">
+              <ShieldIcon className="h-4 w-4" /> Calm, review-first payments
+            </span>
+            <h2 className="mt-6 text-2xl font-bold leading-snug tracking-tight">
+              Every payment is reviewed before a single FPC moves.
+            </h2>
+            <ul className="mt-6 space-y-3 text-sm leading-6 text-white/90">
+              <li className="flex gap-2.5">
+                <CheckIcon className="mt-0.5 h-4 w-4 shrink-0" /> Server-created payment intents with one-time challenges
+              </li>
+              <li className="flex gap-2.5">
+                <CheckIcon className="mt-0.5 h-4 w-4 shrink-0" /> Atomic debit and credit ledger entries
+              </li>
+              <li className="flex gap-2.5">
+                <CheckIcon className="mt-0.5 h-4 w-4 shrink-0" /> Face, palm, and gesture verification required for
+                every payment
+              </li>
+            </ul>
           </div>
-
-          <div>
-            <label className="mb-2 block text-sm font-medium text-slate-300">
-              Password
-            </label>
-            <input
-              type="password"
-              required
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Password"
-              className="w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-3 text-white placeholder-slate-500 outline-none focus:border-cyan-400"
-            />
+          <div className="rounded-2xl bg-white/10 p-4 text-xs leading-5 text-white/85">
+            <p className="flex items-center gap-2 font-semibold text-white">
+              <LockIcon className="h-4 w-4" /> Simulation boundary
+            </p>
+            <p className="mt-1.5">
+              FPC is a demonstration currency with no cash value. No real money, banks, cards, or UPI are connected.
+            </p>
           </div>
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full rounded-lg bg-cyan-500 py-3 font-bold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-50"
-          >
-            {loading ? 'Signing in...' : 'Sign In'}
-          </button>
-        </form>
-
-        <div className="mt-6 flex items-center justify-between text-xs text-slate-400">
-          <Link href="/customer/register" className="text-cyan-400 hover:underline">
-            Create Customer Account
-          </Link>
-          <Link href="/merchant/register" className="text-emerald-400 hover:underline">
-            Register Business
-          </Link>
-        </div>
+        </aside>
       </div>
     </main>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <main id="main-content" className="flex flex-1 items-center justify-center text-muted">
+          <p role="status">Loading sign in…</p>
+        </main>
+      }
+    >
+      <LoginContent />
+    </Suspense>
   );
 }

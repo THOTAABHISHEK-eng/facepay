@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
+import { useStopCameraWhenHidden } from '@/lib/use-camera-lifecycle';
 
 export type FinishGesture = 'thumbs_up' | 'closed_fist' | 'hold_still';
 
@@ -45,6 +46,9 @@ export default function AirWritingScanner({ finishGesture, onAmountRecognized, d
   const lastPointRef = useRef<Point | null>(null);
   const stillSinceRef = useRef<number | null>(null);
   const recognizingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const cameraActiveRef = useRef(false);
+  const startRequestRef = useRef(0);
   const [modelsLoaded, setModelsLoaded] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [status, setStatus] = useState('Write the amount with your index finger');
@@ -52,28 +56,54 @@ export default function AirWritingScanner({ finishGesture, onAmountRecognized, d
   const [error, setError] = useState<string | null>(null);
 
   const stopCamera = useCallback(() => {
+    // Cancel any in-flight getUserMedia()/play() request as well.
+    startRequestRef.current += 1;
+    cameraActiveRef.current = false;
     if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     rafRef.current = null;
     if (streamRef.current) streamRef.current.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
-    if (videoRef.current) videoRef.current.srcObject = null;
-    setCameraActive(false);
+    const video = videoRef.current;
+    if (video) {
+      video.pause();
+      video.srcObject = null;
+    }
+    if (mountedRef.current) setCameraActive(false);
   }, []);
 
+  useStopCameraWhenHidden(stopCamera);
+
   useEffect(() => {
+    mountedRef.current = true;
     let cancelled = false;
     async function loadModel() {
       try {
         const fileset = await FilesetResolver.forVisionTasks(WASM_URL);
         let landmarker: HandLandmarker;
         try {
-          landmarker = await HandLandmarker.createFromOptions(fileset, { baseOptions: { modelAssetPath: MODEL_URL, delegate: 'GPU' }, runningMode: 'VIDEO', numHands: 1, minHandDetectionConfidence: 0.6, minHandPresenceConfidence: 0.6, minTrackingConfidence: 0.6 });
+          landmarker = await HandLandmarker.createFromOptions(fileset, {
+            baseOptions: { modelAssetPath: MODEL_URL, delegate: 'GPU' },
+            runningMode: 'VIDEO',
+            numHands: 1,
+            minHandDetectionConfidence: 0.6,
+            minHandPresenceConfidence: 0.6,
+            minTrackingConfidence: 0.6,
+          });
         } catch {
-          landmarker = await HandLandmarker.createFromOptions(fileset, { baseOptions: { modelAssetPath: MODEL_URL, delegate: 'CPU' }, runningMode: 'VIDEO', numHands: 1, minHandDetectionConfidence: 0.55, minHandPresenceConfidence: 0.55, minTrackingConfidence: 0.55 });
+          landmarker = await HandLandmarker.createFromOptions(fileset, {
+            baseOptions: { modelAssetPath: MODEL_URL, delegate: 'CPU' },
+            runningMode: 'VIDEO',
+            numHands: 1,
+            minHandDetectionConfidence: 0.55,
+            minHandPresenceConfidence: 0.55,
+            minTrackingConfidence: 0.55,
+          });
         }
         if (!cancelled) {
           landmarkerRef.current = landmarker;
           setModelsLoaded(true);
+        } else {
+          landmarker.close();
         }
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Unable to load hand-writing model.');
@@ -82,8 +112,10 @@ export default function AirWritingScanner({ finishGesture, onAmountRecognized, d
     loadModel();
     return () => {
       cancelled = true;
+      mountedRef.current = false;
       stopCamera();
       landmarkerRef.current?.close();
+      landmarkerRef.current = null;
     };
   }, [stopCamera]);
 
@@ -128,17 +160,22 @@ export default function AirWritingScanner({ finishGesture, onAmountRecognized, d
       const amount = (data.text.match(/\d/g) || []).join('').replace(/^0+(?=\d)/, '').slice(0, 9);
       if (!amount || Number(amount) <= 0) throw new Error('No amount detected. Please rewrite the digits clearly.');
       setRecognizedAmount(amount);
-      setStatus(`Detected ${amount} FPC. Confirm or rewrite the amount.`);
-      onAmountRecognized(amount);
+      setStatus(`Detected ${amount} FPC. Check the digits, then press “Use amount” to fill the form.`);
     } catch (err) {
-      setStatus('Could not read the digits. Press Clear and write again.');
+      setStatus('Could not read the digits. Press Start to write again, or type the amount manually.');
       setError(err instanceof Error ? err.message : 'Amount recognition failed.');
     } finally {
       recognizingRef.current = false;
+      // Recognition is finished (success or failure): no need to keep the camera on.
+      stopCamera();
     }
-  }, [onAmountRecognized]);
+  }, [stopCamera]);
 
   const scanFrame = useCallback(() => {
+    if (!cameraActiveRef.current) {
+      rafRef.current = null;
+      return;
+    }
     const video = videoRef.current;
     const canvas = canvasRef.current;
     const landmarker = landmarkerRef.current;
@@ -179,38 +216,69 @@ export default function AirWritingScanner({ finishGesture, onAmountRecognized, d
       }
     }
     if (pointsRef.current.length > 1) {
-      ctx.strokeStyle = '#fbbf24';
+      ctx.strokeStyle = '#2563EB';
       ctx.lineWidth = 5;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      pointsRef.current.forEach((point, index) => index === 0 ? ctx.moveTo(point.x, point.y) : ctx.lineTo(point.x, point.y));
+      pointsRef.current.forEach((point, index) => (index === 0 ? ctx.moveTo(point.x, point.y) : ctx.lineTo(point.x, point.y)));
       ctx.stroke();
     }
-    rafRef.current = requestAnimationFrame(scanFrame);
+    if (cameraActiveRef.current) rafRef.current = requestAnimationFrame(scanFrame);
+    else rafRef.current = null;
   }, [finishGesture, recognizeAmount]);
 
   const startCamera = async () => {
+    const requestId = startRequestRef.current + 1;
+    startRequestRef.current = requestId;
     setError(null);
     try {
       const host = window.location.hostname;
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera access is not supported in this browser.');
-      if (!window.isSecureContext && host !== 'localhost' && host !== '127.0.0.1') throw new Error('Camera requires HTTPS. Open FacePay at http://localhost:3000 or use an HTTPS URL.');
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+      if (!window.isSecureContext && host !== 'localhost' && host !== '127.0.0.1') {
+        throw new Error('Camera requires HTTPS. Open FacePay at http://localhost:3000 or use an HTTPS URL.');
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      });
+      if (requestId !== startRequestRef.current || !mountedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
-      if (!videoRef.current) return;
-      videoRef.current.srcObject = stream;
-      await videoRef.current.play();
+      const video = videoRef.current;
+      if (!video) {
+        stopCamera();
+        return;
+      }
+      video.srcObject = stream;
+      await video.play();
+      if (requestId !== startRequestRef.current || !mountedRef.current) {
+        if (streamRef.current === stream) stopCamera();
+        else stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      cameraActiveRef.current = true;
       pointsRef.current = [];
       lastPointRef.current = null;
+      stillSinceRef.current = null;
       setRecognizedAmount('');
       setStatus(`Write digits, then ${finishLabels[finishGesture]}`);
       setCameraActive(true);
       rafRef.current = requestAnimationFrame(scanFrame);
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'NotAllowedError') setError('Camera permission was denied. Allow camera access for this site, then refresh the page.');
-      else if (err instanceof DOMException && err.name === 'NotFoundError') setError('No camera was found. Connect a webcam and try again.');
-      else if (err instanceof DOMException && err.name === 'NotReadableError') setError('The camera is busy in another app. Close Zoom, Teams, Camera, or other tabs and try again.');
-      else setError(err instanceof Error ? err.message : 'Unable to access camera.');
+      if (requestId !== startRequestRef.current) return;
+      stopCamera();
+      if (!mountedRef.current) return;
+      if (err instanceof DOMException && err.name === 'NotAllowedError') {
+        setError('Camera permission was denied. Allow camera access for this site, then refresh the page.');
+      } else if (err instanceof DOMException && err.name === 'NotFoundError') {
+        setError('No camera was found. Connect a webcam and try again.');
+      } else if (err instanceof DOMException && err.name === 'NotReadableError') {
+        setError('The camera is busy in another app. Close Zoom, Teams, Camera, or other tabs and try again.');
+      } else {
+        setError(err instanceof Error ? err.message : 'Unable to access camera.');
+      }
     }
   };
 
@@ -223,19 +291,75 @@ export default function AirWritingScanner({ finishGesture, onAmountRecognized, d
     setError(null);
   };
 
+  const confirmAmount = () => {
+    if (!recognizedAmount) return;
+    onAmountRecognized(recognizedAmount);
+    setStatus(`Filled ${recognizedAmount} FPC into the amount field. Check it before continuing.`);
+    stopCamera();
+  };
+
   return (
     <div className="space-y-4">
-      <div className="relative aspect-[4/3] overflow-hidden rounded-xl border border-amber-400/30 bg-slate-950">
-        <video ref={videoRef} playsInline muted className={`h-full w-full object-cover -scale-x-100 ${cameraActive ? 'block' : 'hidden'}`} />
+      <div className="relative aspect-[4/3] overflow-hidden rounded-xl border border-line bg-ink">
+        <video ref={videoRef} playsInline muted className={`h-full w-full -scale-x-100 object-cover ${cameraActive ? 'block' : 'hidden'}`} />
         <canvas ref={canvasRef} className={`pointer-events-none absolute inset-0 h-full w-full ${cameraActive ? 'block' : 'hidden'}`} />
-        {!cameraActive && <div className="flex h-full items-center justify-center p-6 text-center text-sm text-slate-400">{modelsLoaded ? 'Start the camera and write an amount in the air.' : 'Loading air-writing model...'}</div>}
-        {cameraActive && <div className="pointer-events-none absolute left-3 top-3 rounded-xl border border-amber-300/40 bg-slate-950/80 px-4 py-3 backdrop-blur"><p className="text-[10px] uppercase tracking-widest text-amber-300">Detected amount</p><p className="text-3xl font-extrabold text-white">{recognizedAmount || '—'}<span className="ml-1 text-sm font-medium text-amber-300">FPC</span></p></div>}
+        {!cameraActive && (
+          <div className="flex h-full items-center justify-center p-6 text-center text-sm text-soft-blue/80">
+            {modelsLoaded ? 'Camera is off. Start the air-writing helper to write an amount.' : 'Loading optional air-writing helper…'}
+          </div>
+        )}
+        {cameraActive && (
+          <div className="pointer-events-none absolute left-3 top-3 rounded-xl border border-white/15 bg-ink/85 px-4 py-3 backdrop-blur">
+            <p className="text-[10px] font-semibold uppercase tracking-widest text-soft-blue">Detected amount (OCR demo)</p>
+            <p className="text-3xl font-extrabold text-white">
+              {recognizedAmount || '—'}
+              <span className="ml-1 text-sm font-medium text-soft-blue">FPC</span>
+            </p>
+          </div>
+        )}
       </div>
-      <div className="rounded-lg border border-slate-800 bg-slate-950 p-3 text-sm text-slate-300">{status}</div>
-      {error && <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300">{error}</div>}
-      <div className="flex gap-3">
-        {!cameraActive ? <button type="button" disabled={!modelsLoaded || disabled} onClick={startCamera} className="flex-1 rounded-lg border border-slate-700 bg-slate-800 py-3 text-sm font-semibold text-white hover:border-amber-400 disabled:opacity-50">{modelsLoaded ? 'Start Air-Writing' : 'Loading Model...'}</button> : <><button type="button" disabled={disabled} onClick={clearWriting} className="rounded-lg border border-slate-700 px-4 py-3 text-sm text-slate-300 hover:bg-slate-800">Clear</button><button type="button" disabled={disabled} onClick={() => void recognizeAmount()} className="flex-1 rounded-lg bg-amber-400 py-3 text-sm font-bold text-slate-950 hover:bg-amber-300">Recognize Amount</button><button type="button" disabled={disabled} onClick={stopCamera} className="rounded-lg border border-slate-700 px-4 py-3 text-sm text-slate-300 hover:bg-slate-800">Stop</button></>}
+      {cameraActive && (
+        <p className="text-xs leading-5 text-muted">
+          Camera is active only while writing or recognizing an amount. It stops automatically after recognition, when
+          you press Stop, switch tabs, or leave the page.
+        </p>
+      )}
+      <div className="rounded-lg border border-line bg-canvas p-3 text-sm text-muted">{status}</div>
+      {error && <div className="rounded-lg border border-error/25 bg-red-50 p-3 text-sm text-error">{error}</div>}
+      <div className="flex flex-wrap gap-3">
+        {!cameraActive ? (
+          <button
+            type="button"
+            disabled={!modelsLoaded || disabled}
+            onClick={() => void startCamera()}
+            className="flex-1 rounded-xl border border-line bg-surface py-3 text-sm font-semibold text-ink transition hover:border-brand/35 hover:bg-soft-blue disabled:opacity-50"
+          >
+            {modelsLoaded ? 'Start air-writing helper' : 'Loading model…'}
+          </button>
+        ) : (
+          <>
+            <button type="button" disabled={disabled} onClick={clearWriting} className="rounded-xl border border-line px-4 py-3 text-sm font-semibold text-muted hover:bg-canvas">
+              Clear
+            </button>
+            <button type="button" disabled={disabled} onClick={() => void recognizeAmount()} className="flex-1 rounded-xl border border-line bg-surface py-3 text-sm font-semibold text-ink hover:bg-canvas">
+              Recognize Amount
+            </button>
+            <button type="button" disabled={disabled} onClick={stopCamera} className="rounded-xl border border-line px-4 py-3 text-sm font-semibold text-muted hover:bg-canvas">
+              Stop
+            </button>
+          </>
+        )}
       </div>
+      {recognizedAmount && (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={confirmAmount}
+          className="w-full rounded-xl bg-brand py-3 text-sm font-bold text-white transition hover:bg-brand-strong disabled:opacity-50"
+        >
+          Use {recognizedAmount} FPC (I checked the digits)
+        </button>
+      )}
     </div>
   );
 }

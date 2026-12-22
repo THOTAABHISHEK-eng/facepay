@@ -2,633 +2,449 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { createBrowserSupa, type Profile, type TransactionSummary, type Wallet } from '@/lib/supabase';
-import FaceScanner from '@/components/FaceScanner';
-import AirWritingScanner, { type FinishGesture } from '@/components/AirWritingScanner';
-import PalmVerificationScanner from '@/components/PalmVerificationScanner';
+import AppShell from '@/components/AppShell';
+import { useMe } from '@/lib/use-me';
+import { STARTING_BALANCE, formatFpc } from '@/lib/fpc';
+import type { MeResponse, Wallet } from '@/lib/types';
+import PayTab from '@/components/customer/PayTab';
+import ReceiveTab from '@/components/customer/ReceiveTab';
+import ProfileTab from '@/components/customer/ProfileTab';
+import InsightsTab from '@/components/customer/InsightsTab';
+import AlertsTab from '@/components/customer/AlertsTab';
+import SecurityTab from '@/components/customer/SecurityTab';
+import HelpTab from '@/components/customer/HelpTab';
+import TransactionList from '@/components/TransactionList';
+import CopyButton from '@/components/CopyButton';
+import {
+  ActivityIcon,
+  Alert,
+  ArrowRightIcon,
+  BellIcon,
+  BrandHeader,
+  Card,
+  ChartIcon,
+  FaceMarkIcon,
+  HelpIcon,
+  HomeIcon,
+  LockIcon,
+  PageIntro,
+  QrIcon,
+  SectionTitle,
+  SendIcon,
+  SimulationBadge,
+  StatCard,
+  UserIcon,
+  WalletIcon,
+  formatDateTime,
+  primaryButtonClass,
+  secondaryButtonClass,
+} from '@/components/ui';
 
-type FaceMatch = {
-  user_id: string;
-  full_name: string;
-  role: string;
-  facepay_id: string;
-  merchant_id: string | null;
-  business_name: string | null;
-  similarity: number;
-};
+type TabId =
+  | 'home'
+  | 'wallet'
+  | 'pay'
+  | 'receive'
+  | 'activity'
+  | 'insights'
+  | 'alerts'
+  | 'profile'
+  | 'security'
+  | 'help';
 
-type LedgerEntry = {
-  id: string;
-  transaction_id: string;
-  entry_type: 'debit' | 'credit';
-  amount: number;
-  description: string | null;
-  created_at: string;
-};
+const TABS: ReadonlyArray<{ id: TabId; label: string; icon: React.ReactNode }> = [
+  { id: 'home', label: 'Home', icon: <HomeIcon className="h-4 w-4" /> },
+  { id: 'wallet', label: 'Wallet', icon: <WalletIcon className="h-4 w-4" /> },
+  { id: 'pay', label: 'Pay', icon: <SendIcon className="h-4 w-4" /> },
+  { id: 'receive', label: 'Receive', icon: <QrIcon className="h-4 w-4" /> },
+  { id: 'activity', label: 'Activity', icon: <ActivityIcon className="h-4 w-4" /> },
+  { id: 'insights', label: 'Insights', icon: <ChartIcon className="h-4 w-4" /> },
+  { id: 'alerts', label: 'Alerts', icon: <BellIcon className="h-4 w-4" /> },
+  { id: 'profile', label: 'Profile', icon: <UserIcon className="h-4 w-4" /> },
+  { id: 'security', label: 'Security', icon: <LockIcon className="h-4 w-4" /> },
+  { id: 'help', label: 'Help', icon: <HelpIcon className="h-4 w-4" /> },
+];
 
-export default function CustomerDashboard() {
-  const router = useRouter();
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [wallet, setWallet] = useState<Wallet | null>(null);
-  const [transactions, setTransactions] = useState<TransactionSummary[]>([]);
-  const [ledger, setLedger] = useState<LedgerEntry[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+function HomeTab({
+  me,
+  onNavigate,
+  refreshToken,
+}: {
+  me: MeResponse;
+  onNavigate: (tab: TabId) => void;
+  refreshToken: number;
+}) {
+  const { profile, wallet } = me;
+  const consentActive = Boolean(profile.biometric_consent_at && !profile.biometric_consent_revoked_at);
+  const faceEnrolled = Boolean(profile.face_enrolled);
+  const palmEnrolled = Boolean(profile.palm_enrolled);
+  const setupComplete = consentActive && faceEnrolled && palmEnrolled;
 
-  const [recipientFacepayId, setRecipientFacepayId] = useState('FP-');
-  const [amount, setAmount] = useState('');
-  const [gestureMode, setGestureMode] = useState(false);
-  const [gestureVerified, setGestureVerified] = useState(false);
-  const [palmVerified, setPalmVerified] = useState(false);
-  const [updatingFinishGesture, setUpdatingFinishGesture] = useState(false);
-  const [sending, setSending] = useState(false);
+  return (
+    <div className="space-y-6">
+      <PageIntro
+        eyebrow="Customer home"
+        title={`Hi, ${profile.full_name}`}
+        description="Your simulated FPC wallet and payment shortcuts. No real money is involved."
+      />
 
-  const [pendingPayment, setPendingPayment] = useState<{
-    recipientId: string;
-    amount: number;
-    gestureVerified: boolean;
-  } | null>(null);
-  const [approvingFace, setApprovingFace] = useState(false);
-  const [approvalAttempts, setApprovalAttempts] = useState(0);
-  const [cooldownUntil, setCooldownUntil] = useState<number | null>(null);
-  const [cooldownRemainingSec, setCooldownRemainingSec] = useState(0);
+      <div className="grid gap-5 md:grid-cols-2">
+        <Card className="flex flex-col justify-between gap-4 border-brand/20">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">Demo balance</p>
+            <p className="mt-2 text-4xl font-extrabold tracking-tight text-ink tabular-nums">
+              {formatFpc(wallet?.balance ?? 0)}
+            </p>
+            <p className="mt-1 text-xs text-muted">Simulated FPC — no cash value</p>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <button type="button" onClick={() => onNavigate('pay')} className={primaryButtonClass}>
+              <SendIcon className="h-4 w-4" />
+              Pay someone
+            </button>
+            <button type="button" onClick={() => onNavigate('receive')} className={secondaryButtonClass}>
+              <QrIcon className="h-4 w-4" />
+              Receive / QR
+            </button>
+          </div>
+        </Card>
 
-  const [faceMatches, setFaceMatches] = useState<FaceMatch[]>([]);
-  const [faceMatchConfidence, setFaceMatchConfidence] = useState<number | null>(null);
-  const [matchingFace, setMatchingFace] = useState(false);
+        <Card className="flex flex-col justify-between gap-4 border-teal/20">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-strong">Your FacePay ID</p>
+            <p className="mt-2 break-all font-mono text-2xl font-bold text-ink">
+              {profile.facepay_id ?? 'Unavailable'}
+            </p>
+            <p className="mt-1 text-xs leading-5 text-muted">
+              Share this ID so another customer or merchant can look you up and pay you. It is safe to share.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            {profile.facepay_id && <CopyButton value={profile.facepay_id} label="Copy FacePay ID" />}
+            <button type="button" onClick={() => onNavigate('activity')} className={secondaryButtonClass}>
+              View activity
+            </button>
+          </div>
+        </Card>
+      </div>
 
-  const handleAirAmount = useCallback((recognizedAmount: string) => {
-    if (!gestureMode) return;
-    setAmount(recognizedAmount);
-    setGestureVerified(true);
-  }, [gestureMode]);
+      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+        <button
+          type="button"
+          onClick={() => onNavigate('pay')}
+          className="group rounded-2xl border border-line bg-surface p-5 text-left card-shadow transition hover:border-brand/35 hover:bg-soft-blue/40"
+        >
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-soft-blue text-brand-strong">
+            <SendIcon className="h-5 w-5" />
+          </span>
+          <span className="mt-3 flex items-center justify-between gap-2 text-sm font-bold text-ink">
+            Send FPC
+            <ArrowRightIcon className="h-4 w-4 text-muted transition group-hover:translate-x-0.5 group-hover:text-brand" />
+          </span>
+          <span className="mt-1 block text-xs leading-5 text-muted">Pay by FacePay ID, scan a QR, or open a merchant request link.</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('receive')}
+          className="group rounded-2xl border border-line bg-surface p-5 text-left card-shadow transition hover:border-teal/35 hover:bg-soft-teal/50"
+        >
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-soft-teal text-teal-strong">
+            <QrIcon className="h-5 w-5" />
+          </span>
+          <span className="mt-3 flex items-center justify-between gap-2 text-sm font-bold text-ink">
+            Receive / QR
+            <ArrowRightIcon className="h-4 w-4 text-muted transition group-hover:translate-x-0.5 group-hover:text-teal" />
+          </span>
+          <span className="mt-1 block text-xs leading-5 text-muted">Share your ID, link, or downloadable QR code.</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('insights')}
+          className="group rounded-2xl border border-line bg-surface p-5 text-left card-shadow transition hover:border-indigo/35 hover:bg-indigo-50/60"
+        >
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo">
+            <ChartIcon className="h-5 w-5" />
+          </span>
+          <span className="mt-3 flex items-center justify-between gap-2 text-sm font-bold text-ink">
+            Spending insights
+            <ArrowRightIcon className="h-4 w-4 text-muted transition group-hover:translate-x-0.5 group-hover:text-indigo" />
+          </span>
+          <span className="mt-1 block text-xs leading-5 text-muted">Private monthly summaries from your own activity.</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('alerts')}
+          className="group rounded-2xl border border-line bg-surface p-5 text-left card-shadow transition hover:border-brand/35 hover:bg-soft-blue/40"
+        >
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-soft-blue text-brand-strong">
+            <BellIcon className="h-5 w-5" />
+          </span>
+          <span className="mt-3 flex items-center justify-between gap-2 text-sm font-bold text-ink">
+            Notifications
+            <ArrowRightIcon className="h-4 w-4 text-muted transition group-hover:translate-x-0.5 group-hover:text-brand" />
+          </span>
+          <span className="mt-1 block text-xs leading-5 text-muted">In-app payment and account alerts.</span>
+        </button>
+      </div>
 
-  const updateFinishGesture = async (value: FinishGesture) => {
-    if (!profile) return;
-    setUpdatingFinishGesture(true);
-    setError(null);
-    try {
-      const supabase = createBrowserSupa();
-      const { data, error: updateError } = await supabase.from('profiles').update({ payment_finish_gesture: value }).eq('id', profile.id).select('*').single();
-      if (updateError) throw updateError;
-      setProfile(data as Profile);
-      setStatusMsg(`Air-writing finish gesture changed to ${value.replace('_', ' ')}.`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not update finish gesture.');
-    } finally {
-      setUpdatingFinishGesture(false);
-    }
-  };
+      <div className="grid gap-5 sm:grid-cols-2">
+        <StatCard
+          label="Total received"
+          value={formatFpc(wallet?.total_earned ?? 0)}
+          hint="Credits recorded in this demo, including the starting balance."
+          tone="teal"
+        />
+        <StatCard
+          label="Total sent"
+          value={formatFpc(wallet?.total_spent ?? 0)}
+          hint="Debits recorded from completed payments."
+          tone="brand"
+        />
+      </div>
 
-  const loadDashboard = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const supabase = createBrowserSupa();
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+      <Card>
+        <TransactionList
+          refreshToken={refreshToken}
+          limit={5}
+          compact
+          emptyMessage="No payments yet. Your latest simulated FPC activity will appear here."
+          onViewAll={() => onNavigate('activity')}
+        />
+      </Card>
 
-      if (!user) {
-        router.push('/login');
-        return;
-      }
+      <Card>
+        <SectionTitle title="How a payment works" description="Four steps, one clear record." />
+        <ol className="mt-4 grid gap-3 text-sm leading-6 text-muted sm:grid-cols-2">
+          <li className="rounded-xl border border-line bg-canvas p-4">
+            <span className="block font-semibold text-ink">1. Choose a recipient</span>
+            Pick a FacePay ID, or pay a merchant&apos;s request link / QR code.
+          </li>
+          <li className="rounded-xl border border-line bg-canvas p-4">
+            <span className="block font-semibold text-ink">2. Review the intent</span>
+            Enter a whole number of FPC and check the recipient, amount, and note. Nothing has moved yet.
+          </li>
+          <li className="rounded-xl border border-line bg-canvas p-4">
+            <span className="block font-semibold text-ink">3. Verify face, palm &amp; gesture</span>
+            Match your face, show an open palm, then give a deliberate thumbs-up or open palm. The server checks each
+            step in order and records short-lived one-time proofs.
+          </li>
+          <li className="rounded-xl border border-line bg-canvas p-4">
+            <span className="block font-semibold text-ink">4. Confirm once &amp; keep the receipt</span>
+            The server consumes all three proofs and moves FPC atomically. If your connection drops, a status check and
+            safe retry reuse the same request key.
+          </li>
+        </ol>
+      </Card>
 
-      const [profileRes, walletRes, txRes, ledgerRes] = await Promise.all([
-        supabase.from('profiles').select('*').eq('id', user.id).single(),
-        supabase.from('wallets').select('*').eq('user_id', user.id).single(),
-        supabase
-          .from('transactions')
-          .select('*')
-          .or(`from_user_id.eq.${user.id},to_user_id.eq.${user.id}`)
-          .order('created_at', { ascending: false })
-          .limit(20),
-        supabase
-          .from('ledger_entries')
-          .select('*')
-          .eq('user_id', user.id)
-          .order('created_at', { ascending: false })
-          .limit(20),
-      ]);
+      <Card>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-soft-blue text-brand-strong">
+              <FaceMarkIcon className="h-5 w-5" />
+            </span>
+            <div>
+              <h2 className="text-base font-bold text-ink">Biometric payment setup</h2>
+              <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">
+                {!consentActive
+                  ? 'Not started. Every payment requires recorded biometric consent plus enrolled face and palm templates.'
+                  : setupComplete
+                    ? 'Complete. Each payment still verifies your face, then an open palm, then a confirmation gesture before the server processes it once.'
+                    : `Incomplete — ${!faceEnrolled ? 'no face template enrolled' : 'no palm template enrolled'}. Payments stay blocked until both templates are enrolled.`}
+              </p>
+            </div>
+          </div>
+          <Link href="/enroll-face" className={setupComplete ? secondaryButtonClass : primaryButtonClass}>
+            {!consentActive ? 'Start biometric setup' : setupComplete ? 'Replace or self-check templates' : 'Complete setup'}
+          </Link>
+        </div>
+        <p className="mt-3 text-xs leading-5 text-muted">
+          Manage or delete templates in Profile. Face and palm captures stay in your browser; only numeric templates are
+          sent to the server. Palm verification uses hand-landmark geometry, not palmprint or palm-vein recognition, and
+          the blink cue is a visual capture cue only.
+        </p>
+      </Card>
+    </div>
+  );
+}
 
-      if (profileRes.error || !profileRes.data) {
-        throw new Error('Customer profile not found.');
-      }
+function WalletTab({ wallet, onNavigate }: { wallet: Wallet | null; onNavigate: (tab: TabId) => void }) {
+  return (
+    <div className="space-y-6">
+      <PageIntro
+        eyebrow="Wallet"
+        title="Simulated FPC wallet"
+        description="Your balance is held in a demonstration ledger. FPC cannot be bought, sold, withdrawn, or exchanged for anything."
+      />
 
-      setProfile(profileRes.data as Profile);
-      if (walletRes.data) setWallet(walletRes.data as Wallet);
-      if (txRes.data) setTransactions(txRes.data as TransactionSummary[]);
-      if (ledgerRes.data) setLedger(ledgerRes.data as LedgerEntry[]);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load dashboard.');
-    } finally {
-      setLoading(false);
-    }
-  }, [router]);
+      {!wallet ? (
+        <Alert tone="warning">
+          Your wallet could not be loaded. Refresh the page or try again shortly. No payment can be made without a
+          wallet.
+        </Alert>
+      ) : (
+        <>
+          <Card className="border-brand/20">
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">Demo balance</p>
+            <p className="mt-2 text-4xl font-extrabold tracking-tight text-ink tabular-nums sm:text-5xl">
+              {formatFpc(wallet.balance)}
+            </p>
+            <p className="mt-2 text-xs text-muted">
+              Simulated FPC — no cash value · as of {formatDateTime(wallet.updated_at)}
+            </p>
+            <div className="mt-5 flex flex-wrap gap-3">
+              <button type="button" onClick={() => onNavigate('pay')} className={primaryButtonClass}>
+                <SendIcon className="h-4 w-4" />
+                Pay someone
+              </button>
+              <button type="button" onClick={() => onNavigate('receive')} className={secondaryButtonClass}>
+                <QrIcon className="h-4 w-4" />
+                Receive / QR
+              </button>
+              <button type="button" onClick={() => onNavigate('activity')} className={secondaryButtonClass}>
+                View activity
+              </button>
+            </div>
+          </Card>
 
+          <div className="grid gap-5 sm:grid-cols-2">
+            <StatCard
+              label="Total received"
+              value={formatFpc(wallet.total_earned)}
+              hint="Credits recorded in this demo, including the starting balance."
+              tone="teal"
+            />
+            <StatCard
+              label="Total sent"
+              value={formatFpc(wallet.total_spent)}
+              hint="Debits recorded from completed payments."
+              tone="brand"
+            />
+          </div>
+
+          <Card>
+            <h3 className="text-sm font-bold text-ink">About simulated FPC</h3>
+            <ul className="mt-2 space-y-1.5 text-sm leading-6 text-muted">
+              <li>• New accounts start with {formatFpc(STARTING_BALANCE)} of simulated FPC.</li>
+              <li>• There are no deposits, top-ups, cash-outs, bank links, cards, or UPI connections.</li>
+              <li>• Every payment writes one debit and one credit entry together, or nothing at all.</li>
+              <li>• Wallet opened {formatDateTime(wallet.created_at)}.</li>
+            </ul>
+          </Card>
+        </>
+      )}
+    </div>
+  );
+}
+
+export default function CustomerDashboardPage() {
+  const { me, loading, error, refresh, signOut } = useMe('customer');
+  const [tab, setTab] = useState<TabId>('home');
+  const [activityVersion, setActivityVersion] = useState(0);
+  const [initialRecipientId, setInitialRecipientId] = useState('');
+
+  // Allow deep links such as /customer/dashboard?tab=activity or ?to=FP-… after
+  // a payment, notification, or receive-link redirect.
   useEffect(() => {
-    loadDashboard();
-  }, [loadDashboard]);
-
-  useEffect(() => {
-    if (!profile?.id) return;
-    const saved = localStorage.getItem(`facepay_cooldown_${profile.id}`);
-    if (saved) {
-      const ts = Number(saved);
-      if (Number.isFinite(ts) && ts > Date.now()) {
-        setCooldownUntil(ts);
-      } else {
-        localStorage.removeItem(`facepay_cooldown_${profile.id}`);
-      }
+    const params = new URLSearchParams(window.location.search);
+    const requested = params.get('tab');
+    if (requested && TABS.some((item) => item.id === requested)) {
+      setTab(requested as TabId);
     }
-  }, [profile?.id]);
-
-  useEffect(() => {
-    if (!cooldownUntil) {
-      setCooldownRemainingSec(0);
-      return;
+    const to = params.get('to');
+    if (to) {
+      setInitialRecipientId(to);
+      setTab('pay');
     }
-    const update = () => {
-      const diff = Math.ceil((cooldownUntil - Date.now()) / 1000);
-      if (diff <= 0) {
-        setCooldownUntil(null);
-        setCooldownRemainingSec(0);
-        if (profile?.id) {
-          localStorage.removeItem(`facepay_cooldown_${profile.id}`);
-        }
-      } else {
-        setCooldownRemainingSec(diff);
-      }
-    };
-    update();
-    const id = setInterval(update, 1000);
-    return () => clearInterval(id);
-  }, [cooldownUntil, profile?.id]);
+  }, []);
 
-  const handleTransfer = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setError(null);
-    setStatusMsg(null);
-
-    if (cooldownUntil && cooldownUntil > Date.now()) {
-      const mins = Math.floor(cooldownRemainingSec / 60);
-      const secs = String(cooldownRemainingSec % 60).padStart(2, '0');
-      setError(`Too many failed face approvals. Try again in ${mins}:${secs}.`);
-      return;
-    }
-
-    if (!profile?.face_enrolled) {
-      setError('You must register your face before approving payments. Click "Register Face" above.');
-      return;
-    }
-
-    const trimmedId = recipientFacepayId.trim().toUpperCase();
-    if (!trimmedId || trimmedId === 'FP-' || trimmedId.length <= 3) {
-      setError('Enter a valid recipient FacePay ID (e.g. FP-XXXXXXXX).');
-      return;
-    }
-
-    const parsedAmount = Number.parseInt(amount, 10);
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      setError('Enter a valid positive integer amount.');
-      return;
-    }
-
-    if (!gestureMode || !gestureVerified) {
-      setError('Turn on air-writing, write the amount, and finish it with your selected hand gesture.');
-      return;
-    }
-
-    setPalmVerified(false);
-    setPendingPayment({ recipientId: trimmedId, amount: parsedAmount, gestureVerified: true });
-  };
-
-  const handleApprovePaymentWithFace = async (embedding: number[]) => {
-    if (!pendingPayment || !profile) return;
-    if (!palmVerified) {
-      setError('Verify your open palm and all 8 palm points before face approval.');
-      return;
-    }
-    setApprovingFace(true);
-    setSending(true);
-    setError(null);
-    setStatusMsg(null);
-
-    try {
-      const supabase = createBrowserSupa();
-      const { data: verifyData, error: verifyError } = await supabase.rpc('verify_my_face', {
-        p_embedding: embedding,
-        p_threshold: 0.92,
-      });
-
-      if (verifyError) throw verifyError;
-
-      if (!verifyData?.matched) {
-        const pct = (Number(verifyData?.similarity ?? 0) * 100).toFixed(1);
-        const nextAttempts = approvalAttempts + 1;
-        if (nextAttempts >= 3) {
-          const until = Date.now() + 5 * 60 * 1000;
-          setCooldownUntil(until);
-          setApprovalAttempts(0);
-          localStorage.setItem(`facepay_cooldown_${profile.id}`, String(until));
-          setPendingPayment(null);
-          throw new Error(`Face does not match (${pct}%). 3 failed attempts — 5 minute cooldown started.`);
-        }
-        setApprovalAttempts(nextAttempts);
-        throw new Error(`Face does not match (${pct}% — ${3 - nextAttempts} attempt${3 - nextAttempts === 1 ? '' : 's'} left).`);
-      }
-
-      setApprovalAttempts(0);
-      const similarity = Number(verifyData.similarity ?? 1);
-
-      const idempotencyKey = crypto.randomUUID();
-      const { data, error: rpcError } = await supabase.rpc('transfer_fpc', {
-        recipient_facepay_id: pendingPayment.recipientId,
-        amount: pendingPayment.amount,
-        idempotency_key: idempotencyKey,
-        face_match_confidence: faceMatchConfidence ?? similarity,
-        gesture_verified: pendingPayment.gestureVerified,
-      });
-
-      if (rpcError) throw rpcError;
-      if (!data || data.status !== 'success') {
-        throw new Error(data?.message || 'Transfer failed.');
-      }
-
-      setStatusMsg(
-        `Approved by gesture + palm (8 points) + face (${(similarity * 100).toFixed(0)}% match). Sent ${data.amount} FPC to ${data.recipient_facepay_id}. New balance: ${data.sender_balance} FPC.`
-      );
-      setPendingPayment(null);
-      setRecipientFacepayId('FP-');
-      setAmount('');
-      setFaceMatchConfidence(null);
-      setGestureVerified(false);
-      setPalmVerified(false);
-      await loadDashboard();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Face approval failed.');
-    } finally {
-      setApprovingFace(false);
-      setSending(false);
-    }
-  };
-
-  const handleFaceScan = async (embedding: number[]) => {
-    setMatchingFace(true);
-    setError(null);
-    setStatusMsg(null);
-    try {
-      const supabase = createBrowserSupa();
-      const { data, error: rpcError } = await supabase.rpc('match_face_embedding', {
-        p_embedding: embedding,
-        p_threshold: 0.92,
-        p_limit: 3,
-      });
-
-      if (rpcError) throw rpcError;
-      const matches = ((data || []) as FaceMatch[]).filter((m) => m.user_id !== profile?.id);
-      setFaceMatches(matches);
-
-      if (matches.length > 0) {
-        setRecipientFacepayId(matches[0].facepay_id);
-        setFaceMatchConfidence(matches[0].similarity);
-        setStatusMsg(
-          `Face recognized: ${matches[0].full_name} (${matches[0].facepay_id}) — ${(matches[0].similarity * 100).toFixed(0)}% match.`
-        );
-      } else {
-        setFaceMatchConfidence(null);
-        setError('User not recognized');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Face matching failed.');
-    } finally {
-      setMatchingFace(false);
-    }
-  };
-
-  const handleSignOut = async () => {
-    const supabase = createBrowserSupa();
-    await supabase.auth.signOut();
-    router.push('/login');
-  };
+  const handleSettled = useCallback(() => {
+    void refresh();
+    setActivityVersion((version) => version + 1);
+  }, [refresh]);
 
   if (loading) {
     return (
-      <main className="min-h-screen bg-slate-950 flex items-center justify-center text-slate-300">
-        Loading customer dashboard...
-      </main>
+      <>
+        <BrandHeader roleLabel="Customer" />
+        <main id="main-content" className="flex flex-1 items-center justify-center px-4 py-16 text-muted">
+          <p role="status">Loading your dashboard…</p>
+        </main>
+      </>
+    );
+  }
+
+  if (!me) {
+    return (
+      <>
+        <BrandHeader roleLabel="Customer" />
+        <main id="main-content" className="mx-auto flex w-full max-w-xl flex-1 flex-col justify-center gap-4 px-4 py-16 sm:px-6">
+          {error ? (
+            <>
+              <Alert tone="error">{error}</Alert>
+              <div className="flex flex-wrap gap-3">
+                <button type="button" onClick={() => void refresh()} className={primaryButtonClass}>
+                  Try again
+                </button>
+                <button type="button" onClick={() => void signOut()} className={secondaryButtonClass}>
+                  Sign out
+                </button>
+              </div>
+            </>
+          ) : (
+            <Alert tone="info">Redirecting to sign in…</Alert>
+          )}
+        </main>
+      </>
     );
   }
 
   return (
-    <main className="min-h-screen bg-slate-950 text-white">
-      <nav className="border-b border-slate-800 bg-slate-900/80">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-5">
-          <Link href="/" className="text-2xl font-extrabold">
-            Face<span className="text-cyan-400">Pay</span>
-          </Link>
-          <div className="flex items-center gap-4">
-            <span className="hidden text-sm text-slate-400 sm:block">Customer Portal</span>
-            <button
-              onClick={loadDashboard}
-              className="rounded-lg border border-slate-700 px-3 py-2 text-sm hover:bg-slate-800"
-            >
-              Refresh
-            </button>
-            <button
-              onClick={handleSignOut}
-              className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:bg-slate-800"
-            >
-              Sign Out
-            </button>
-          </div>
-        </div>
-      </nav>
-
-      <div className="mx-auto max-w-7xl px-6 py-10 space-y-8">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <p className="text-sm font-semibold uppercase tracking-widest text-cyan-400">
-              Customer Wallet
-            </p>
-            <h1 className="mt-2 text-3xl font-bold sm:text-4xl">
-              Welcome, {profile?.full_name || 'Customer'}
-            </h1>
-            <p className="mt-2 text-sm text-slate-400">
-              FacePay ID: <span className="font-mono text-cyan-300">{profile?.facepay_id ?? 'N/A'}</span>
-              {' · '}
-              {profile?.email}
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-4 py-2 text-sm text-cyan-300">
-              {profile?.face_enrolled ? 'Face Enrolled' : 'Face Not Enrolled'}
-            </span>
-            <Link
-              href="/enroll-face?mode=update"
-              className="rounded-lg border border-slate-700 px-4 py-2 text-sm font-semibold hover:border-cyan-500 hover:text-cyan-400"
-            >
-              {profile?.face_enrolled ? 'Update Face' : 'Register Face'}
-            </Link>
-          </div>
-        </div>
-
-        {error && (
-          <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-4 text-sm text-red-300">
-            {error}
-          </div>
-        )}
-        {statusMsg && (
-          <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4 text-sm text-emerald-300">
-            {statusMsg}
-          </div>
-        )}
-
-        <section className="grid gap-5 sm:grid-cols-3">
-          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
-            <p className="text-sm text-slate-400">Available Balance</p>
-            <p className="mt-3 text-3xl font-bold text-cyan-400">{wallet?.balance ?? 0} FPC</p>
-          </div>
-          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
-            <p className="text-sm text-slate-400">Total Credited</p>
-            <p className="mt-3 text-3xl font-bold text-emerald-400">{wallet?.total_earned ?? 0} FPC</p>
-          </div>
-          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
-            <p className="text-sm text-slate-400">Total Debited</p>
-            <p className="mt-3 text-3xl font-bold text-amber-400">{wallet?.total_spent ?? 0} FPC</p>
-          </div>
-        </section>
-
-        <section className="grid gap-6 lg:grid-cols-2">
-          <form
-            onSubmit={handleTransfer}
-            className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4"
-          >
-            <h2 className="text-xl font-bold">Send FPC</h2>
-            <p className="text-sm text-slate-400">
-              Enter a FacePay ID (customer or merchant) or scan a customer&apos;s face to auto-fill.
-            </p>
-
-            <div>
-              <label className="mb-2 block text-sm text-slate-300">Recipient FacePay ID</label>
-              <input
-                required
-                value={recipientFacepayId}
-                onChange={(e) => {
-                  const raw = e.target.value.toUpperCase();
-                  const normalized = raw.startsWith('FP-')
-                    ? raw
-                    : 'FP-' + raw.replace(/^FP-?/i, '');
-                  setRecipientFacepayId(normalized);
-                  setFaceMatchConfidence(null);
-                }}
-                placeholder="FP-XXXXXXXX"
-                className="w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-3 font-mono text-white placeholder-slate-500"
-              />
-            </div>
-
-            <div>
-              <div className="mb-2 flex items-center justify-between gap-3">
-                <label className="block text-sm text-slate-300">Amount (FPC)</label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setGestureMode((enabled) => !enabled);
-                    setGestureVerified(false);
-                    if (!gestureMode) setAmount('');
-                  }}
-                  className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${gestureMode ? 'border-emerald-400/50 bg-emerald-400/10 text-emerald-300' : 'border-slate-700 text-slate-400 hover:border-emerald-400'}`}
-                >
-                  {gestureMode ? 'Air-writing ON' : 'Use air-writing'}
-                </button>
-              </div>
-              <input
-                required
-                type="number"
-                min={1}
-                step={1}
-                value={amount}
-                onChange={(e) => {
-                  if (!gestureMode) setAmount(e.target.value);
-                }}
-                readOnly={gestureMode}
-                placeholder={gestureMode ? 'Write digits in the camera' : 'Amount'}
-                className={`w-full rounded-lg border border-slate-700 bg-slate-800 px-4 py-3 text-white placeholder-slate-500 ${gestureMode ? 'cursor-not-allowed text-emerald-300' : ''}`}
-              />
-              {gestureMode && <p className="mt-2 text-xs text-amber-300">Write digits such as <strong>100</strong>, then finish with your selected gesture. The detected amount will appear here.</p>}
-            </div>
-
-            <button
-              type="submit"
-              disabled={sending || cooldownRemainingSec > 0}
-              className="w-full rounded-lg bg-cyan-500 py-3 font-bold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-50"
-            >
-              {cooldownRemainingSec > 0
-                ? `Cooldown (${Math.floor(cooldownRemainingSec / 60)}:${String(cooldownRemainingSec % 60).padStart(2, '0')})`
-                : sending
-                ? 'Processing...'
-                : 'Review & Approve with Face'}
-            </button>
-          </form>
-
-          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
-            <h2 className="text-xl font-bold">Recognize Recipient by Face</h2>
-            <p className="text-sm text-slate-400">
-              Scan the recipient&apos;s face with your camera to look up their FacePay account.
-            </p>
-
-            <FaceScanner
-              disabled={matchingFace}
-              buttonLabel={matchingFace ? 'Matching...' : 'Scan Recipient Face'}
-              onCapture={handleFaceScan}
-            />
-
-            {faceMatches.length > 0 && (
-              <div className="mt-4 space-y-2">
-                {faceMatches.map((m) => (
-                  <button
-                    key={m.user_id}
-                    type="button"
-                    onClick={() => {
-                      setRecipientFacepayId(m.facepay_id);
-                      setFaceMatchConfidence(m.similarity);
-                    }}
-                    className="flex w-full items-center justify-between rounded-lg border border-slate-800 bg-slate-950 px-4 py-3 text-left text-sm hover:border-cyan-500"
-                  >
-                    <div>
-                      <p className="font-semibold">{m.full_name}</p>
-                      <p className="font-mono text-xs text-cyan-400">{m.facepay_id}</p>
-                    </div>
-                    <span className="text-xs text-emerald-400">
-                      {(m.similarity * 100).toFixed(1)}% match
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-
-        <section className="rounded-2xl border border-amber-500/20 bg-slate-900 p-6">
-          <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-amber-300">Air-writing payments</p>
-              <h2 className="mt-1 text-xl font-bold">Write the amount in the air</h2>
-              <p className="mt-1 max-w-2xl text-sm text-slate-400">Use your index finger to write digits such as 100. Your selected finish gesture completes recognition; the amount is shown before face approval.</p>
-            </div>
-            <div className="flex items-center gap-2">
-              <label className="text-xs text-slate-400" htmlFor="finish-gesture">Finish with</label>
-              <select id="finish-gesture" value={profile?.payment_finish_gesture ?? 'hold_still'} disabled={updatingFinishGesture} onChange={(e) => updateFinishGesture(e.target.value as FinishGesture)} className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-white">
-                <option value="thumbs_up">Thumbs-up</option>
-                <option value="closed_fist">Closed fist</option>
-                <option value="hold_still">Hold hand still</option>
-              </select>
-            </div>
-          </div>
-          <AirWritingScanner finishGesture={profile?.payment_finish_gesture ?? 'hold_still'} onAmountRecognized={handleAirAmount} disabled={sending || !gestureMode} />
-          {!gestureMode && <p className="mt-3 text-xs text-amber-300">Turn on “Use air-writing” in the payment form to connect the recognized amount to your next payment.</p>}
-        </section>
-
-        <section className="grid gap-6 lg:grid-cols-2">
-          <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
-            <div className="border-b border-slate-800 p-5">
-              <h2 className="text-lg font-bold">Recent Transactions</h2>
-            </div>
-            <div className="divide-y divide-slate-800">
-              {transactions.length === 0 ? (
-                <p className="p-5 text-sm text-slate-500">No transactions yet.</p>
-              ) : (
-                transactions.map((tx) => {
-                  const isDebit = tx.from_user_id === profile?.id;
-                  return (
-                    <div key={tx.id} className="flex items-center justify-between p-4 text-sm">
-                      <div>
-                        <p className="font-medium">{isDebit ? 'Sent FPC' : 'Received FPC'}</p>
-                        <p className="font-mono text-xs text-slate-500">{tx.id}</p>
-                      </div>
-                      <div className="text-right">
-                        <p className={isDebit ? 'font-bold text-amber-400' : 'font-bold text-emerald-400'}>
-                          {isDebit ? `-${tx.amount}` : `+${tx.amount}`} FPC
-                        </p>
-                        <p className="text-xs text-slate-400">{tx.status}</p>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-
-          <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
-            <div className="border-b border-slate-800 p-5">
-              <h2 className="text-lg font-bold">Ledger Entries</h2>
-            </div>
-            <div className="divide-y divide-slate-800">
-              {ledger.length === 0 ? (
-                <p className="p-5 text-sm text-slate-500">No ledger entries yet.</p>
-              ) : (
-                ledger.map((entry) => (
-                  <div key={entry.id} className="flex items-center justify-between p-4 text-sm">
-                    <div>
-                      <p className="font-medium capitalize">{entry.entry_type}</p>
-                      <p className="text-xs text-slate-400">{entry.description || entry.transaction_id}</p>
-                    </div>
-                    <p
-                      className={
-                        entry.entry_type === 'debit'
-                          ? 'font-bold text-amber-400'
-                          : 'font-bold text-emerald-400'
-                      }
-                    >
-                      {entry.entry_type === 'debit' ? `-${entry.amount}` : `+${entry.amount}`} FPC
-                    </p>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </section>
+    <AppShell
+      role="customer"
+      tabs={TABS}
+      active={tab}
+      onSelect={setTab}
+      onSignOut={signOut}
+      helpHref="/help"
+    >
+      {tab === 'home' && <HomeTab me={me} onNavigate={setTab} refreshToken={activityVersion} />}
+      {tab === 'wallet' && <WalletTab wallet={me.wallet} onNavigate={setTab} />}
+      {/* Pay tab stays mounted so an in-progress review is not lost when switching tabs.
+          The active flag unmounts camera scanners so no camera remains on in the background. */}
+      <div className={tab === 'pay' ? '' : 'hidden'}>
+        <PayTab
+          active={tab === 'pay'}
+          profile={me.profile}
+          wallet={me.wallet}
+          onSettled={handleSettled}
+          onViewActivity={() => setTab('activity')}
+          initialRecipientId={initialRecipientId}
+        />
       </div>
-
-      {pendingPayment && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xl font-bold">Approve Payment with Palm + Face</h3>
-              <button
-                type="button"
-                disabled={approvingFace}
-                onClick={() => setPendingPayment(null)}
-                className="text-sm text-slate-400 hover:text-white"
-              >
-                Cancel
-              </button>
-            </div>
-            <p className="text-sm text-slate-300">
-              Sending <span className="font-bold text-cyan-400">{pendingPayment.amount} FPC</span> to{' '}
-              <span className="font-mono text-white">{pendingPayment.recipientId}</span>. Complete the
-              selected hand gesture, verify your open palm (8 points), then scan your face and blink.
-            </p>
-            {error && (
-              <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-300">
-                {error}
-              </div>
-            )}
-            {!palmVerified ? (
-              <PalmVerificationScanner onVerified={() => setPalmVerified(true)} disabled={approvingFace} />
-            ) : (
-              <FaceScanner
-                autoStart
-                disabled={approvingFace}
-                buttonLabel={approvingFace ? 'Verifying & Sending...' : 'Verify Face & Send FPC'}
-                onCapture={handleApprovePaymentWithFace}
-              />
-            )}
-          </div>
+      {tab === 'receive' && <ReceiveTab profile={me.profile} />}
+      {tab === 'activity' && (
+        <div className="space-y-5">
+          <PageIntro
+            eyebrow="Activity"
+            title="Transaction history"
+            description="Completed and pending payments where you are the payer or recipient. Search and filter your records, then expand a receipt for details."
+          />
+          <Card>
+            <TransactionList refreshToken={activityVersion} limit={50} />
+          </Card>
         </div>
       )}
-    </main>
+      {tab === 'insights' && <InsightsTab refreshToken={activityVersion} />}
+      {tab === 'alerts' && <AlertsTab profile={me.profile} refreshToken={activityVersion} />}
+      {tab === 'profile' && <ProfileTab profile={me.profile} refresh={refresh} signOut={signOut} />}
+      {tab === 'security' && (
+        <SecurityTab
+          me={me}
+          onNavigate={(next) => setTab(next)}
+          signOut={signOut}
+        />
+      )}
+      {tab === 'help' && <HelpTab me={me} onNavigate={(next) => setTab(next)} />}
+    </AppShell>
   );
 }

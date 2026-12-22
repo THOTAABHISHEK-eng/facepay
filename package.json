@@ -6,13 +6,20 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --test tests/unit/*.test.mjs",
+    "test:unit": "node --test tests/unit/*.test.mjs",
+    "test:sql": "powershell -NoProfile -ExecutionPolicy Bypass -File supabase/tests/run-sql-tests.ps1",
+    "test:concurrency": "node supabase/tests/run-concurrency-tests.mjs",
+    "test:smoke": "node scripts/smoke-http.mjs"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^1.4.0",
     "@supabase/ssr": "^0.12.7",
     "@vladmandic/face-api": "^1.7.15",
+    "@zxing/browser": "^0.2.1",
     "next": "^14.2.35",
+    "qrcode.react": "^4.2.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "tesseract.js": "^7.0.0"
