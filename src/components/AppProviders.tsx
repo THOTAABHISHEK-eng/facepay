@@ -13,7 +13,7 @@ type ToastItem = {
   tone: 'success' | 'error' | 'info';
 };
 
-export type BalanceRevealMethod = 'biometric' | 'tap';
+export type BalanceRevealMethod = 'face' | 'palm';
 
 const BALANCE_REVEAL_DURATION_MS = 10_000;
 
@@ -34,7 +34,7 @@ const ToastContext = createContext<{
 const BalancePrivacyContext = createContext<{
   revealed: boolean;
   secondsLeft: number;
-  reveal: (method?: BalanceRevealMethod) => void;
+  reveal: (method: BalanceRevealMethod) => void;
   hide: () => void;
 }>({
   revealed: false,
@@ -76,7 +76,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
     setSecondsLeft(0);
   }, []);
 
-  const reveal = useCallback((_method: BalanceRevealMethod = 'tap') => {
+  const reveal = useCallback((_method: BalanceRevealMethod) => {
     setRevealDeadline(Date.now() + BALANCE_REVEAL_DURATION_MS);
     setSecondsLeft(Math.ceil(BALANCE_REVEAL_DURATION_MS / 1000));
   }, []);

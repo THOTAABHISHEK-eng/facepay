@@ -592,8 +592,8 @@ export default function DesktopSend({
                   </div>
                   {wallet && !revealed && (
                     <p className={styles.fieldHint}>
-                      Hidden by default. Revealing requires face, palm, and gesture verification and auto-hides after
-                      10 seconds.
+                      Hidden by default. Revealing requires Face or Palm verification (either one alone works) and
+                      auto-hides after 10 seconds.
                     </p>
                   )}
                 </div>
@@ -630,8 +630,6 @@ export default function DesktopSend({
         open={balanceModalOpen}
         faceEnrolled={Boolean(profile.face_enrolled)}
         palmEnrolled={Boolean(profile.palm_enrolled)}
-        gestureEnrolled={Boolean(profile.gesture_enrolled)}
-        gestureType={profile.gesture_enrolled_type ?? null}
         onClose={() => setBalanceModalOpen(false)}
         onReveal={(method) => reveal(method)}
       />

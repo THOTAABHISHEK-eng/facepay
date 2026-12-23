@@ -38,7 +38,7 @@ export function AnimatedNumber({
   );
 }
 
-/** Interactive 3D metallic FacePay Wallet Card with hidden-by-default balance & biometric/tap Check Balance. */
+/** Interactive 3D metallic FacePay Wallet Card with hidden-by-default balance & Face or Palm Check Balance. */
 export function WalletCard3D({
   name,
   balance,
@@ -47,8 +47,6 @@ export function WalletCard3D({
   facepayId,
   faceEnrolled = false,
   palmEnrolled = false,
-  gestureEnrolled = false,
-  gestureType = null,
   actions,
 }: {
   name: string;
@@ -58,8 +56,6 @@ export function WalletCard3D({
   facepayId: string | null;
   faceEnrolled?: boolean;
   palmEnrolled?: boolean;
-  gestureEnrolled?: boolean;
-  gestureType?: 'thumbs_up' | 'open_palm' | null;
   actions?: ReactNode;
 }) {
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -96,8 +92,6 @@ export function WalletCard3D({
         open={modalOpen}
         faceEnrolled={faceEnrolled}
         palmEnrolled={palmEnrolled}
-        gestureEnrolled={gestureEnrolled}
-        gestureType={gestureType}
         onClose={() => setModalOpen(false)}
         onReveal={(method) => reveal(method)}
       />

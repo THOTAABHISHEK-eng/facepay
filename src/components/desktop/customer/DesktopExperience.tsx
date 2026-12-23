@@ -15,10 +15,12 @@ import {
   QrCode,
   Send,
   ShieldCheck,
+  Smartphone,
   Sun,
   UserRound,
 } from 'lucide-react';
 import { useBalancePrivacy, useTheme } from '@/components/AppProviders';
+import { setCustomerExperienceOverride } from '@/lib/customer-experience';
 import { useMe } from '@/lib/use-me';
 import styles from './DesktopExperience.module.css';
 import { cx, type DesktopSectionId } from './DesktopUi';
@@ -198,6 +200,13 @@ export default function DesktopExperience() {
     setRefreshToken((value) => value + 1);
     void refresh();
   }, [refresh]);
+
+  // Switch the whole customer app to the mobile experience on this device
+  // until the customer chooses to return to the desktop workspace.
+  const switchToMobileView = useCallback(() => {
+    dispatchPrivacyHide();
+    setCustomerExperienceOverride('mobile');
+  }, []);
 
   const handleRetry = useCallback(async () => {
     setRetrying(true);
@@ -393,6 +402,17 @@ export default function DesktopExperience() {
                 Balance hidden
               </span>
             )}
+
+            <button
+              type="button"
+              onClick={switchToMobileView}
+              className={styles.viewSwitchButton}
+              aria-label="Switch to mobile view"
+              title="Switch to mobile view"
+            >
+              <Smartphone size={15} aria-hidden="true" />
+              <span className={styles.viewSwitchLabel}>Mobile view</span>
+            </button>
 
             <button
               type="button"

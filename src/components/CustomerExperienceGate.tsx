@@ -1,17 +1,16 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { useMe } from '@/lib/use-me';
 import { Alert, primaryButtonClass } from '@/components/ui';
 import {
   buildCustomerExperienceUrl,
-  CUSTOMER_EXPERIENCE_MEDIA_QUERY,
+  useCustomerExperienceOverride,
   useCustomerSensitiveFlowActive,
+  useCustomerViewportExperience,
   type CustomerExperience,
 } from '@/lib/customer-experience';
-
-const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 function WorkspaceStatus({ message }: { message: string }) {
   return (
@@ -91,33 +90,17 @@ function ExperienceRedirector({ targetExperience }: { targetExperience: Customer
   );
 }
 
-function useCustomerViewportExperience(): CustomerExperience | null {
-  const [experience, setExperience] = useState<CustomerExperience | null>(null);
-
-  useIsomorphicLayoutEffect(() => {
-    const mediaQuery = window.matchMedia(CUSTOMER_EXPERIENCE_MEDIA_QUERY);
-    const update = () => setExperience(mediaQuery.matches ? 'desktop' : 'mobile');
-    update();
-    if (typeof mediaQuery.addEventListener === 'function') {
-      mediaQuery.addEventListener('change', update);
-      return () => mediaQuery.removeEventListener('change', update);
-    }
-    mediaQuery.addListener(update);
-    return () => mediaQuery.removeListener(update);
-  }, []);
-
-  return experience;
-}
-
 /**
  * Client-side experience boundary for the two customer routes.
  *
  * - Before the viewport is measured (SSR/first hydration) it renders a neutral
  *   status surface, so neither dashboard is briefly shown at the wrong width.
- * - When the measured viewport matches this route, the existing page mounts
+ * - When the selected experience matches this route, the existing page mounts
  *   unchanged and keeps its own auth/loading/error behavior.
  * - On a mismatch, a customer is redirected with query parameters preserved;
  *   signed-out or non-customer accounts are handled by the existing useMe flow.
+ * - A session override set from the desktop workspace's "Mobile view" button
+ *   wins over the viewport until the customer switches back to desktop.
  * - If the viewport changes during an active payment, biometric verification,
  *   or payment confirmation, the mounted workspace stays intact until the
  *   sensitive flow releases, then the switch completes.
@@ -130,24 +113,27 @@ export default function CustomerExperienceGate({
   children: ReactNode;
 }) {
   const viewportExperience = useCustomerViewportExperience();
+  const overrideExperience = useCustomerExperienceOverride();
   const sensitiveActive = useCustomerSensitiveFlowActive();
   const wasShowingExperienceRef = useRef(false);
 
-  const matchesViewport = viewportExperience === experience;
+  const targetExperience = overrideExperience ?? viewportExperience;
+  const matchesExperience = targetExperience !== null && targetExperience === experience;
   const deferSwitch =
     viewportExperience !== null &&
-    !matchesViewport &&
+    targetExperience !== null &&
+    !matchesExperience &&
     sensitiveActive &&
     wasShowingExperienceRef.current;
-  const showChildren = matchesViewport || deferSwitch;
+  const showChildren = matchesExperience || deferSwitch;
 
   useEffect(() => {
-    if (matchesViewport) {
+    if (matchesExperience) {
       wasShowingExperienceRef.current = true;
     } else if (!deferSwitch) {
       wasShowingExperienceRef.current = false;
     }
-  }, [matchesViewport, deferSwitch]);
+  }, [matchesExperience, deferSwitch]);
 
   if (viewportExperience === null) {
     return <WorkspaceStatus message="Loading your workspace…" />;
@@ -157,5 +143,5 @@ export default function CustomerExperienceGate({
     return <>{children}</>;
   }
 
-  return <ExperienceRedirector targetExperience={viewportExperience} />;
+  return <ExperienceRedirector targetExperience={targetExperience ?? viewportExperience} />;
 }

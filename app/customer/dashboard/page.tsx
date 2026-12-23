@@ -10,6 +10,11 @@ import CustomerExperienceGate from '@/components/CustomerExperienceGate';
 import { SkeletonDashboard, SlidingTabs, WalletCard3D } from '@/components/AnimatedPrimitives';
 import { useToast } from '@/components/AppProviders';
 import { getBiometricSetupStatus } from '@/lib/biometrics';
+import {
+  setCustomerExperienceOverride,
+  useCustomerExperienceOverride,
+  useCustomerViewportExperience,
+} from '@/lib/customer-experience';
 import { useMe } from '@/lib/use-me';
 import type { MeResponse } from '@/lib/types';
 import PayTab from '@/components/customer/PayTab';
@@ -111,8 +116,6 @@ function HomeTab({
         facepayId={profile.facepay_id}
         faceEnrolled={Boolean(profile.face_enrolled)}
         palmEnrolled={Boolean(profile.palm_enrolled)}
-        gestureEnrolled={Boolean(profile.gesture_enrolled)}
-        gestureType={profile.gesture_enrolled_type ?? null}
       />
 
       {/* PhonePe / GPay Circular Quick Actions */}
@@ -165,6 +168,9 @@ function HomeTab({
 function CustomerDashboardContent() {
   const { me, loading, error, refresh, signOut } = useMe('customer');
   const { toast } = useToast();
+  const viewportExperience = useCustomerViewportExperience();
+  const experienceOverride = useCustomerExperienceOverride();
+  const showSwitchToDesktop = viewportExperience === 'desktop' && experienceOverride === 'mobile';
   const [tab, setTab] = useState<TabId>('home');
   const [payView, setPayView] = useState<PaySubView>('send');
   const [activityView, setActivityView] = useState<ActivitySubView>('history');
@@ -320,6 +326,9 @@ function CustomerDashboardContent() {
           setProfileView('profile');
           setTab('profile');
         },
+        onSwitchToDesktop: showSwitchToDesktop
+          ? () => setCustomerExperienceOverride(null)
+          : undefined,
       }}
     >
       {tab === 'home' && (

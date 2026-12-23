@@ -1,11 +1,16 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import dynamic from 'next/dynamic';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Eye, Hand, Lock, RotateCcw, ScanFace, ThumbsUp, X } from 'lucide-react';
+import { Hand, Lock, RotateCcw, ScanFace, X } from 'lucide-react';
 import { apiPost } from '@/lib/client-api';
-import { useCustomerSensitiveFlow } from '@/lib/customer-experience';
+import {
+  useCustomerExperienceOverride,
+  useCustomerSensitiveFlow,
+  useCustomerViewportExperience,
+} from '@/lib/customer-experience';
 import type { VerifyFaceResponse } from '@/lib/types';
 import { Alert, dangerButtonClass, secondaryButtonClass } from '@/components/ui';
 
@@ -27,72 +32,56 @@ const PalmVerificationScanner = dynamic(() => import('@/components/PalmVerificat
   ),
 });
 
-const HandGestureScanner = dynamic(() => import('@/components/HandGestureScanner'), {
-  ssr: false,
-  loading: () => (
-    <div className="flex aspect-[4/3] items-center justify-center rounded-2xl border border-line bg-canvas text-xs text-muted">
-      Loading gesture scanner…
-    </div>
-  ),
-});
-
-type BiometricStep = 'face' | 'palm' | 'gesture';
-
-const STEPS: ReadonlyArray<{
-  id: BiometricStep;
-  label: string;
-  detail: string;
-  icon: typeof ScanFace;
-}> = [
-  { id: 'face', label: 'Face', detail: 'Match your enrolled face template', icon: ScanFace },
-  { id: 'palm', label: 'Palm', detail: 'Show a clearly open palm', icon: Hand },
-  { id: 'gesture', label: 'Gesture', detail: 'Confirm with your enrolled gesture', icon: ThumbsUp },
-];
-
-function nextStep(step: BiometricStep): BiometricStep | null {
-  if (step === 'face') return 'palm';
-  if (step === 'palm') return 'gesture';
-  return null;
-}
+type BalanceMethod = 'face' | 'palm';
 
 /**
- * Payment-app "Check Balance" sheet. Offers:
- *   1. Real Face -> Palm -> Gesture server verification against enrolled
- *      templates. The balance is revealed only after all three checks pass.
- *   2. Instant tap-to-reveal quick peek.
- * Both paths write to the single shared privacy state, which auto-hides after
- * 10 seconds and on navigation, tab hide, logout, or manual hide.
+ * Payment-app "Check Balance" sheet. Offers exactly two ways to reveal the
+ * customer's own simulated balance:
+ *   1. Face self-check against the enrolled face template.
+ *   2. Palm self-check against the enrolled palm template.
+ * Either method alone is sufficient. The balance is revealed only after the
+ * selected server check passes, and both paths write to the single shared
+ * privacy state, which auto-hides after 10 seconds and on navigation, tab
+ * hide, logout, or manual hide. There is no tap/peek bypass.
  */
 export function CheckBalanceModal({
   open,
   faceEnrolled,
   palmEnrolled = false,
-  gestureEnrolled = false,
-  gestureType = null,
   onClose,
   onReveal,
 }: {
   open: boolean;
   faceEnrolled: boolean;
   palmEnrolled?: boolean;
-  gestureEnrolled?: boolean;
-  gestureType?: 'thumbs_up' | 'open_palm' | null;
   onClose: () => void;
-  onReveal: (method: 'biometric' | 'tap') => void;
+  onReveal: (method: BalanceMethod) => void;
 }) {
   const [mode, setMode] = useState<'choose' | 'scan'>('choose');
-  const [step, setStep] = useState<BiometricStep>('face');
+  const [method, setMethod] = useState<BalanceMethod>('face');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [mounted, setMounted] = useState(false);
 
-  const biometricReady = faceEnrolled && palmEnrolled && gestureEnrolled;
+  const viewportExperience = useCustomerViewportExperience();
+  const overrideExperience = useCustomerExperienceOverride();
+  // Mobile (and desktop's "Mobile view") uses a bottom sheet; the desktop
+  // workspace uses a centered dialog. Portal to <body> so the overlay is
+  // viewport-relative even when opened from a transformed card.
+  const isMobileSheet = (overrideExperience ?? viewportExperience) !== 'desktop';
+
+  const noMethodsReady = !faceEnrolled && !palmEnrolled;
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   // Defer viewport-driven workspace switching while biometric verification is active.
   useCustomerSensitiveFlow(open && mode === 'scan', 'biometric-verification');
 
   const reset = useCallback(() => {
     setMode('choose');
-    setStep('face');
+    setMethod('face');
     setError(null);
     setBusy(false);
   }, []);
@@ -115,18 +104,14 @@ export function CheckBalanceModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, handleClose]);
 
-  const verifyStep = useCallback(
-    async (current: BiometricStep, body: Record<string, unknown>): Promise<void> => {
+  const verifySelected = useCallback(
+    async (selected: BalanceMethod, body: Record<string, unknown>): Promise<void> => {
       if (busy) return;
       setBusy(true);
       setError(null);
       try {
         const endpoint =
-          current === 'face'
-            ? '/api/biometrics/verify'
-            : current === 'palm'
-              ? '/api/biometrics/verify/palm'
-              : '/api/biometrics/verify/gesture';
+          selected === 'face' ? '/api/biometrics/verify' : '/api/biometrics/verify/palm';
         const res = await apiPost<VerifyFaceResponse>(endpoint, body);
         if (!res.ok) {
           setError(res.message);
@@ -134,27 +119,17 @@ export function CheckBalanceModal({
         }
         if (!res.data.matched) {
           setError(
-            current === 'face'
+            selected === 'face'
               ? 'Face did not match your enrolled template. Try again; your balance stays hidden.'
-              : current === 'palm'
-                ? 'Palm did not match your enrolled template. Show a clearly open palm and try again.'
-                : gestureType === 'thumbs_up'
-                  ? 'Gesture did not match. Show the thumbs-up gesture you enrolled and try again.'
-                  : 'Gesture did not match. Show a clear open palm and try again.'
+              : 'Palm did not match your enrolled template. Show a clearly open palm and try again.'
           );
           return;
         }
-        const upcoming = nextStep(current);
-        if (upcoming) {
-          setStep(upcoming);
-          setError(null);
-          return;
-        }
-        // All three real server checks passed: reveal via shared privacy state.
+        // The selected server check passed: either Face OR Palm alone reveals the balance.
         setMode('choose');
-        setStep('face');
+        setMethod('face');
         setError(null);
-        onReveal('biometric');
+        onReveal(selected);
         onClose();
       } catch {
         setError('Could not reach the verification server. Your balance stays hidden. Please try again.');
@@ -162,32 +137,31 @@ export function CheckBalanceModal({
         setBusy(false);
       }
     },
-    [busy, gestureType, onClose, onReveal]
+    [busy, onClose, onReveal]
   );
 
   const handleFaceCapture = useCallback(
-    (embedding: number[]) => verifyStep('face', { embedding }),
-    [verifyStep]
+    (embedding: number[]) => verifySelected('face', { embedding }),
+    [verifySelected]
   );
   const handlePalmCapture = useCallback(
-    (landmarks: number[]) => verifyStep('palm', { landmarks }),
-    [verifyStep]
-  );
-  const handleGestureCapture = useCallback(
-    (landmarks: number[]) => verifyStep('gesture', { landmarks }),
-    [verifyStep]
+    (landmarks: number[]) => verifySelected('palm', { landmarks }),
+    [verifySelected]
   );
 
-  const currentStepIndex = STEPS.findIndex((item) => item.id === step);
+  if (!mounted) return null;
 
-  return (
+  return createPortal(
     <AnimatePresence>
       {open && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center sm:items-center"
+          className={`fixed inset-0 z-[80] flex justify-center ${
+            isMobileSheet ? 'items-end' : 'items-center px-4 py-6'
+          }`}
           role="dialog"
           aria-modal="true"
           aria-label="Check balance"
+          data-presentation={isMobileSheet ? 'mobile-sheet' : 'desktop-dialog'}
         >
           <motion.div
             initial={{ opacity: 0 }}
@@ -198,11 +172,15 @@ export function CheckBalanceModal({
           />
 
           <motion.div
-            initial={{ y: 40, opacity: 0, scale: 0.96 }}
+            initial={isMobileSheet ? { y: 56, opacity: 0 } : { y: 16, opacity: 0, scale: 0.96 }}
             animate={{ y: 0, opacity: 1, scale: 1 }}
-            exit={{ y: 40, opacity: 0, scale: 0.96 }}
+            exit={isMobileSheet ? { y: 56, opacity: 0 } : { y: 16, opacity: 0, scale: 0.96 }}
             transition={{ type: 'spring', stiffness: 400, damping: 30 }}
-            className="relative z-10 max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-line bg-surface p-6 shadow-2xl sm:rounded-3xl"
+            className={`relative z-10 max-h-[92dvh] w-full overflow-y-auto border border-line bg-surface p-6 shadow-2xl ${
+              isMobileSheet
+                ? 'max-w-md rounded-t-3xl pb-[max(1.5rem,env(safe-area-inset-bottom))]'
+                : 'max-w-lg rounded-3xl'
+            }`}
           >
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
@@ -229,7 +207,7 @@ export function CheckBalanceModal({
                 <Alert tone="error">
                   <p>{error}</p>
                   <p className="mt-1 text-xs opacity-80">
-                    Your balance remains hidden until every biometric step succeeds.
+                    Your balance remains hidden until the selected verification succeeds.
                   </p>
                 </Alert>
               </div>
@@ -237,12 +215,16 @@ export function CheckBalanceModal({
 
             {mode === 'choose' ? (
               <div className="mt-5 space-y-2.5">
+                <p className="px-1 text-xs leading-5 text-muted">
+                  Choose one of two ways to verify it is you. Either Face or Palm alone reveals your balance.
+                </p>
+
                 <button
                   type="button"
-                  disabled={!biometricReady}
+                  disabled={!faceEnrolled}
                   onClick={() => {
                     setError(null);
-                    setStep('face');
+                    setMethod('face');
                     setMode('scan');
                   }}
                   className="brand-gradient flex w-full items-center justify-between gap-3 rounded-2xl px-4 py-4 text-left text-white shadow-lg shadow-brand/25 transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45"
@@ -250,102 +232,84 @@ export function CheckBalanceModal({
                   <span className="flex items-center gap-3">
                     <ScanFace className="h-5 w-5 shrink-0" />
                     <span>
-                      <span className="block text-sm font-bold">Verify with Biometrics</span>
+                      <span className="block text-sm font-bold">Verify with Face</span>
                       <span className="block text-[11px] text-blue-100/90">
-                        {biometricReady
-                          ? 'Face → Palm → Gesture · real server checks'
-                          : 'Enroll face, palm, and gesture first'}
+                        {faceEnrolled
+                          ? 'Match your enrolled face template'
+                          : 'Enroll your face first'}
                       </span>
                     </span>
                   </span>
                   <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider">
-                    Secure
+                    Option 1
                   </span>
                 </button>
-
-                {!biometricReady && (
-                  <p className="px-1 text-[11px] leading-5 text-muted">
-                    Complete biometric setup from the Biometrics quick action or Profile to use three-factor
-                    verification for balance reveal.
-                  </p>
-                )}
 
                 <button
                   type="button"
+                  disabled={!palmEnrolled}
                   onClick={() => {
-                    onReveal('tap');
-                    handleClose();
+                    setError(null);
+                    setMethod('palm');
+                    setMode('scan');
                   }}
-                  className="flex w-full items-center justify-between gap-3 rounded-2xl border border-line bg-canvas px-4 py-3.5 text-left transition hover:border-brand/40 hover:bg-surface-elevated"
+                  className="flex w-full items-center justify-between gap-3 rounded-2xl border border-line bg-canvas px-4 py-4 text-left transition hover:border-brand/40 hover:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <span className="flex items-center gap-3">
-                    <Eye className="h-4 w-4 shrink-0 text-muted" />
+                    <Hand className="h-5 w-5 shrink-0 text-muted" />
                     <span>
-                      <span className="block text-sm font-semibold text-ink">Tap to reveal</span>
-                      <span className="block text-[11px] text-muted">Quick peek · masks automatically in 10s</span>
+                      <span className="block text-sm font-semibold text-ink">Verify with Palm</span>
+                      <span className="block text-[11px] text-muted">
+                        {palmEnrolled
+                          ? 'Match your enrolled palm template'
+                          : 'Enroll your palm first'}
+                      </span>
                     </span>
                   </span>
+                  <span className="rounded-full border border-line bg-surface px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-muted">
+                    Option 2
+                  </span>
                 </button>
+
+                {noMethodsReady && (
+                  <p className="px-1 text-[11px] leading-5 text-muted">
+                    Complete biometric setup from Profile to use Face or Palm verification for balance reveal.
+                  </p>
+                )}
               </div>
             ) : (
               <div className="mt-5 space-y-4">
-                <ol className="grid grid-cols-3 gap-2" aria-label="Biometric verification steps">
-                  {STEPS.map((item, index) => {
-                    const Icon = item.icon;
-                    const isDone = index < currentStepIndex;
-                    const isCurrent = item.id === step;
-                    return (
-                      <li
-                        key={item.id}
-                        aria-current={isCurrent ? 'step' : undefined}
-                        className={`rounded-xl border px-2.5 py-2 ${
-                          isDone
-                            ? 'border-teal/30 bg-soft-teal text-teal-strong'
-                            : isCurrent
-                              ? 'border-brand/35 bg-soft-blue text-brand-strong'
-                              : 'border-line bg-canvas text-muted'
-                        }`}
-                      >
-                        <span className="flex items-center gap-1.5 text-[11px] font-bold">
-                          <Icon className="h-3.5 w-3.5" />
-                          {index + 1}. {item.label}
-                        </span>
-                        <span className="mt-0.5 block text-[10px] leading-4 opacity-80">
-                          {isDone ? 'Verified' : isCurrent ? (busy ? 'Checking…' : 'Current') : 'Pending'}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ol>
-
                 <div className="rounded-2xl border border-line bg-canvas/60 p-3">
+                  <div className="mb-2 flex items-center gap-2">
+                    {method === 'face' ? (
+                      <ScanFace className="h-4 w-4 text-brand-strong" />
+                    ) : (
+                      <Hand className="h-4 w-4 text-brand-strong" />
+                    )}
+                    <p className="text-sm font-bold text-ink">
+                      {method === 'face' ? 'Face verification' : 'Palm verification'}
+                    </p>
+                  </div>
                   <p className="mb-3 text-xs leading-5 text-muted">
-                    {step === 'face'
-                      ? 'Step 1 of 3 — center your face and complete the face scan. Camera frames stay in your browser; only the numeric embedding is sent for server comparison.'
-                      : step === 'palm'
-                        ? 'Step 2 of 3 — show a clearly open palm with all fingers extended and hold steady. The server compares palm geometry with your enrolled template.'
-                        : gestureType === 'thumbs_up'
-                          ? 'Step 3 of 3 — show the thumbs-up gesture you enrolled and hold steady. The server classifies it as the final check.'
-                          : 'Step 3 of 3 — show your enrolled open-palm gesture and hold steady. The server classifies it as the final check.'}
+                    {method === 'face'
+                      ? 'Center your face and complete the face scan. Camera frames stay in your browser; only the numeric embedding is sent for server comparison.'
+                      : 'Show a clearly open palm with all fingers extended and hold steady. The server compares palm geometry with your enrolled template.'}
                   </p>
 
-                  {step === 'face' && (
+                  {method === 'face' && (
                     <FaceScanner
                       samples={1}
                       disabled={busy}
-                      buttonLabel={busy ? 'Checking face…' : 'Scan face to continue'}
+                      buttonLabel={busy ? 'Checking face…' : 'Scan face to reveal balance'}
                       onCapture={handleFaceCapture}
                     />
                   )}
-                  {step === 'palm' && (
+                  {method === 'palm' && (
                     <PalmVerificationScanner
                       disabled={busy}
                       buttonLabel={busy ? 'Checking palm…' : 'Start palm verification camera'}
                       onCapture={handlePalmCapture}
                     />
-                  )}
-                  {step === 'gesture' && (
-                    <HandGestureScanner disabled={busy} onCapture={handleGestureCapture} />
                   )}
                 </div>
 
@@ -365,7 +329,6 @@ export function CheckBalanceModal({
                     disabled={busy}
                     onClick={() => {
                       setMode('choose');
-                      setStep('face');
                       setError(null);
                     }}
                     className={secondaryButtonClass}
@@ -381,6 +344,7 @@ export function CheckBalanceModal({
           </motion.div>
         </div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 }

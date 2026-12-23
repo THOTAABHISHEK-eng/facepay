@@ -444,8 +444,6 @@ export default function DesktopHome({
         open={balanceModalOpen}
         faceEnrolled={Boolean(profile.face_enrolled)}
         palmEnrolled={Boolean(profile.palm_enrolled)}
-        gestureEnrolled={Boolean(profile.gesture_enrolled)}
-        gestureType={profile.gesture_enrolled_type ?? null}
         onClose={() => setBalanceModalOpen(false)}
         onReveal={(method) => reveal(method)}
       />

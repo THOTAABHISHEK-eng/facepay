@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { motion } from 'framer-motion';
+import { Monitor } from 'lucide-react';
 import { BellIcon, BrandHeader, FacePayLogo, HelpIcon, SimulationBadge, secondaryButtonClass } from '@/components/ui';
 import { ThemeToggle } from '@/components/ThemeToggle';
 
@@ -70,6 +71,8 @@ export default function AppShell<T extends string>({
     unreadAlerts?: number;
     onOpenAlerts?: () => void;
     onOpenProfile?: () => void;
+    /** Present when a laptop/desktop customer explicitly chose the mobile view. */
+    onSwitchToDesktop?: () => void;
   };
 }) {
   // CUSTOMER: True mobile-first Payment App shell (centered column + floating glass bottom dock)
@@ -87,6 +90,18 @@ export default function AppShell<T extends string>({
           <div className="mx-auto flex w-full max-w-2xl items-center justify-between gap-3 px-4 py-2.5">
             <FacePayLogo href="/customer/dashboard" />
             <div className="flex items-center gap-1.5 sm:gap-2">
+              {customerHeader?.onSwitchToDesktop && (
+                <button
+                  type="button"
+                  onClick={customerHeader.onSwitchToDesktop}
+                  aria-label="Switch to desktop view"
+                  title="Switch to desktop view"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-line bg-surface px-3 text-xs font-semibold text-muted transition hover:border-brand/40 hover:text-ink"
+                >
+                  <Monitor className="h-4 w-4" aria-hidden="true" />
+                  <span>Desktop view</span>
+                </button>
+              )}
               {customerHeader && (
                 <div className="mr-1 hidden text-right sm:block">
                   <p className="text-[10px] font-medium leading-tight text-muted">{customerHeader.greeting}</p>

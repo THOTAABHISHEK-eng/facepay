@@ -1,17 +1,20 @@
 'use client';
 
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 
 export type CustomerExperience = 'mobile' | 'desktop';
 
 /** Tablets and narrower viewports use the mobile experience; 1024px+ uses desktop. */
 export const CUSTOMER_EXPERIENCE_MIN_DESKTOP_WIDTH = 1024;
 export const CUSTOMER_EXPERIENCE_MEDIA_QUERY = `(min-width: ${CUSTOMER_EXPERIENCE_MIN_DESKTOP_WIDTH}px)`;
+export const CUSTOMER_EXPERIENCE_OVERRIDE_STORAGE_KEY = 'facepay-customer-experience-override';
 
 export const CUSTOMER_ROUTE_BY_EXPERIENCE: Record<CustomerExperience, string> = {
   mobile: '/customer/dashboard',
   desktop: '/customer/desktop',
 };
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const DESKTOP_SECTIONS = new Set([
   'home',
@@ -63,6 +66,96 @@ const DESKTOP_SECTION_TO_MOBILE_TAB: Record<string, string> = {
 
 export function customerExperienceForViewportWidth(width: number): CustomerExperience {
   return Number.isFinite(width) && width >= CUSTOMER_EXPERIENCE_MIN_DESKTOP_WIDTH ? 'desktop' : 'mobile';
+}
+
+/** Measures the current viewport once mounted, returning null before SSR/hydration. */
+export function useCustomerViewportExperience(): CustomerExperience | null {
+  const [experience, setExperience] = useState<CustomerExperience | null>(null);
+
+  useIsomorphicLayoutEffect(() => {
+    const mediaQuery = window.matchMedia(CUSTOMER_EXPERIENCE_MEDIA_QUERY);
+    const update = () => setExperience(mediaQuery.matches ? 'desktop' : 'mobile');
+    update();
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', update);
+      return () => mediaQuery.removeEventListener('change', update);
+    }
+    mediaQuery.addListener(update);
+    return () => mediaQuery.removeListener(update);
+  }, []);
+
+  return experience;
+}
+
+// ---------------------------------------------------------------------------
+// Desktop "Mobile view" override
+// ---------------------------------------------------------------------------
+// Normally the viewport selects the experience. From the desktop workspace a
+// customer can explicitly switch the whole app to the mobile experience on a
+// laptop; that preference is kept for the current browser session tab until
+// they switch back to desktop.
+
+let cachedOverride: CustomerExperience | null | undefined;
+const overrideListeners = new Set<() => void>();
+
+function readStoredOverride(): CustomerExperience | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const stored = window.sessionStorage.getItem(CUSTOMER_EXPERIENCE_OVERRIDE_STORAGE_KEY);
+    return stored === 'mobile' || stored === 'desktop' ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+function getOverrideSnapshot(): CustomerExperience | null {
+  if (cachedOverride !== undefined) return cachedOverride;
+  if (typeof window === 'undefined') return null;
+  cachedOverride = readStoredOverride();
+  return cachedOverride;
+}
+
+function notifyOverrideListeners(): void {
+  overrideListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+      // A listener failure must not break experience switching.
+    }
+  });
+}
+
+export function getCustomerExperienceOverride(): CustomerExperience | null {
+  return getOverrideSnapshot();
+}
+
+export function setCustomerExperienceOverride(override: CustomerExperience | null): void {
+  cachedOverride = override;
+  if (typeof window !== 'undefined') {
+    try {
+      if (override === null) {
+        window.sessionStorage.removeItem(CUSTOMER_EXPERIENCE_OVERRIDE_STORAGE_KEY);
+      } else {
+        window.sessionStorage.setItem(CUSTOMER_EXPERIENCE_OVERRIDE_STORAGE_KEY, override);
+      }
+    } catch {
+      // Ignore storage errors; the in-memory preference still applies.
+    }
+  }
+  notifyOverrideListeners();
+}
+
+function subscribeOverride(listener: () => void): () => void {
+  overrideListeners.add(listener);
+  return () => {
+    overrideListeners.delete(listener);
+  };
+}
+
+const serverOverrideSnapshot = (): CustomerExperience | null => null;
+
+export function useCustomerExperienceOverride(): CustomerExperience | null {
+  return useSyncExternalStore(subscribeOverride, getOverrideSnapshot, serverOverrideSnapshot);
 }
 
 /**

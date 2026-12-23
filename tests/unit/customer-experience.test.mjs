@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   beginCustomerSensitiveFlow,
   buildCustomerExperienceUrl,
   CUSTOMER_EXPERIENCE_MIN_DESKTOP_WIDTH,
   customerExperienceForViewportWidth,
+  getCustomerExperienceOverride,
   isCustomerSensitiveFlowActive,
+  setCustomerExperienceOverride,
   subscribeCustomerSensitiveFlows,
 } from '../../src/lib/customer-experience.ts';
 
@@ -94,6 +97,46 @@ test('invalid target params are repaired while preserving the original params', 
   assert.equal(mp.get('tab'), 'profile');
   assert.equal(mp.get('section'), 'profile');
   assert.equal(mp.get('keep'), 'yes');
+});
+
+test('desktop mobile-view override applies until it is cleared', () => {
+  assert.equal(getCustomerExperienceOverride(), null);
+  try {
+    setCustomerExperienceOverride('mobile');
+    assert.equal(getCustomerExperienceOverride(), 'mobile');
+  } finally {
+    setCustomerExperienceOverride(null);
+  }
+  assert.equal(getCustomerExperienceOverride(), null);
+});
+
+test('check balance offers exactly Face or Palm with no tap/peek bypass', () => {
+  const modalSource = fs.readFileSync(
+    new URL('../../src/components/CheckBalanceModal.tsx', import.meta.url),
+    'utf8'
+  );
+  const providersSource = fs.readFileSync(
+    new URL('../../src/components/AppProviders.tsx', import.meta.url),
+    'utf8'
+  );
+
+  assert.match(modalSource, /Verify with Face/);
+  assert.match(modalSource, /Verify with Palm/);
+  assert.match(modalSource, /\/api\/biometrics\/verify/);
+  assert.match(modalSource, /\/api\/biometrics\/verify\/palm/);
+  assert.doesNotMatch(modalSource, /Tap to reveal|Quick peek|onReveal\('tap'\)/);
+  assert.doesNotMatch(modalSource, /gesture/i);
+  assert.doesNotMatch(providersSource, /'biometric' \| 'tap'/);
+  assert.match(providersSource, /BalanceRevealMethod = 'face' \| 'palm'/);
+});
+
+test('desktop workspace exposes the Mobile view switch', () => {
+  const desktopSource = fs.readFileSync(
+    new URL('../../src/components/desktop/customer/DesktopExperience.tsx', import.meta.url),
+    'utf8'
+  );
+  assert.match(desktopSource, /Switch to mobile view/);
+  assert.match(desktopSource, /setCustomerExperienceOverride\('mobile'\)/);
 });
 
 test('sensitive flow tracker counts overlapping flows and notifies subscribers', () => {
