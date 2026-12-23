@@ -1,6 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Share2, X } from 'lucide-react';
+import { AnimatedCheckmark } from '@/components/AnimatedPrimitives';
+import { useToast } from '@/components/AppProviders';
+import CopyButton from '@/components/CopyButton';
 import { apiGet } from '@/lib/client-api';
 import { formatFpc, formatSignedFpc } from '@/lib/fpc';
 import { normalizeTransactionStatus, statusTone, transactionStatusLabel } from '@/lib/payments';
@@ -44,6 +49,7 @@ export default function TransactionList({
   compact?: boolean;
   onViewAll?: () => void;
 }) {
+  const { toast } = useToast();
   const [items, setItems] = useState<ActivityItem[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -52,10 +58,31 @@ export default function TransactionList({
   const [receipt, setReceipt] = useState<ReceiptTransaction | null>(null);
   const [receiptLoading, setReceiptLoading] = useState(false);
   const [receiptError, setReceiptError] = useState<string | null>(null);
+  const [shareSupported, setShareSupported] = useState(false);
 
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [directionFilter, setDirectionFilter] = useState<DirectionFilter>('all');
+
+  useEffect(() => {
+    setShareSupported(typeof navigator !== 'undefined' && typeof navigator.share === 'function');
+  }, []);
+
+  const closeReceipt = useCallback(() => {
+    setOpenId(null);
+    setReceipt(null);
+    setReceiptError(null);
+    setReceiptLoading(false);
+  }, []);
+
+  useEffect(() => {
+    if (!openId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeReceipt();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [openId, closeReceipt]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -76,9 +103,7 @@ export default function TransactionList({
 
   const toggleReceipt = async (id: string) => {
     if (openId === id) {
-      setOpenId(null);
-      setReceipt(null);
-      setReceiptError(null);
+      closeReceipt();
       return;
     }
     setOpenId(id);
@@ -92,6 +117,33 @@ export default function TransactionList({
       setReceipt(result.data.transaction);
     }
     setReceiptLoading(false);
+  };
+
+  const shareReceipt = async (current: ReceiptTransaction) => {
+    const text = [
+      'FacePay simulated receipt',
+      `Amount: ${formatSignedFpc(current.amount, current.direction)}`,
+      `Counterpart: ${current.counterpart_name}${current.counterpart_facepay_id ? ` (${current.counterpart_facepay_id})` : ''}`,
+      `Status: ${transactionStatusLabel(current.tx_status)}`,
+      `Reference: ${current.reference}`,
+      `Transaction ID: ${current.id}`,
+      `Time: ${formatDateTime(current.created_at)}`,
+      'Simulated FPC — no cash value.',
+    ].join('\n');
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: 'FacePay receipt', text });
+        return;
+      } catch {
+        // Fall through to copy when the share sheet is dismissed or unavailable.
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Receipt details copied.', 'success');
+    } catch {
+      toast('Sharing is not available in this browser. Copy the transaction ID instead.', 'info');
+    }
   };
 
   const filtered = useMemo(() => {
@@ -254,13 +306,17 @@ export default function TransactionList({
 
       {filtered.length > 0 && (
         <ul className="space-y-3">
-          {filtered.map((item) => {
+          {filtered.map((item, idx) => {
             const isOpen = openId === item.id;
-            const panelId = `receipt-panel-${item.id}`;
-            const normalized = normalizeTransactionStatus(item.tx_status);
             const isCredit = item.direction === 'credit';
             return (
-              <li key={item.id} className="rounded-xl border border-line bg-surface p-4 transition hover:border-brand/25">
+              <motion.li
+                key={item.id}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.22, delay: Math.min(idx * 0.035, 0.28) }}
+                className="rounded-xl border border-line bg-surface p-4 transition hover:border-brand/35 hover:bg-surface-elevated/40"
+              >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="flex min-w-0 items-start gap-3">
                     <span
@@ -293,101 +349,152 @@ export default function TransactionList({
                 </div>
 
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line-soft pt-3">
-                  <span className="text-xs text-muted">
+                  <span className="font-mono text-xs text-muted">
                     Ref {item.reference} · {formatFpc(item.amount)}
                   </span>
                   <button
                     type="button"
                     aria-expanded={isOpen}
-                    aria-controls={panelId}
                     onClick={() => void toggleReceipt(item.id)}
-                    className="rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-brand/35 hover:bg-soft-blue"
+                    className="rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-brand/40 hover:bg-soft-blue"
                   >
-                    {isOpen ? 'Hide receipt' : 'View receipt'}
+                    View receipt
                   </button>
                 </div>
-
-                {isOpen && (
-                  <div id={panelId} className="mt-3 rounded-xl border border-line bg-canvas p-4 text-sm">
-                    {receiptLoading && (
-                      <p role="status" className="text-muted">
-                        Loading receipt…
-                      </p>
-                    )}
-                    {receiptError && (
-                      <Alert tone="error">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span>{receiptError}</span>
-                          <button type="button" onClick={() => void toggleReceipt(item.id)} className="underline">
-                            Dismiss
-                          </button>
-                        </div>
-                      </Alert>
-                    )}
-                    {receipt && (
-                      <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
-                        <div>
-                          <dt className="text-xs text-muted">Receipt reference</dt>
-                          <dd className="font-mono text-xs text-ink">{receipt.reference}</dd>
-                        </div>
-                        <div>
-                          <dt className="text-xs text-muted">Status</dt>
-                          <dd className="text-ink">
-                            {transactionStatusLabel(receipt.tx_status)}
-                            {normalized === 'completed' ? '' : ' (pending confirmation)'}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-xs text-muted">Amount</dt>
-                          <dd className="font-semibold text-ink">{formatFpc(receipt.amount)} (simulated)</dd>
-                        </div>
-                        <div>
-                          <dt className="text-xs text-muted">Direction</dt>
-                          <dd className="text-ink">
-                            {receipt.direction === 'debit'
-                              ? `Sent to ${receipt.counterpart_name}`
-                              : receipt.direction === 'credit'
-                                ? `Received from ${receipt.counterpart_name}`
-                                : `${receipt.counterpart_name}`}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-xs text-muted">Counterpart</dt>
-                          <dd className="text-ink">
-                            {receipt.counterpart_name} · {roleLabel(receipt.counterpart_role)}
-                            {receipt.counterpart_facepay_id ? ` · ${receipt.counterpart_facepay_id}` : ''}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-xs text-muted">Time</dt>
-                          <dd className="text-ink">{formatDateTime(receipt.created_at)}</dd>
-                        </div>
-                        <div>
-                          <dt className="text-xs text-muted">Note</dt>
-                          <dd className="text-ink">{receipt.note || 'No note'}</dd>
-                        </div>
-                        <div>
-                          <dt className="text-xs text-muted">Transaction ID</dt>
-                          <dd className="break-all font-mono text-xs text-ink">{receipt.id}</dd>
-                        </div>
-                        {receipt.is_merchant_payment && (
-                          <div className="sm:col-span-2">
-                            <dt className="text-xs text-muted">Type</dt>
-                            <dd className="text-ink">Merchant payment (simulated FPC)</dd>
-                          </div>
-                        )}
-                        <p className="text-xs text-muted sm:col-span-2">
-                          Simulated FPC — no cash value. This receipt records a demonstration ledger entry only.
-                        </p>
-                      </dl>
-                    )}
-                  </div>
-                )}
-              </li>
+              </motion.li>
             );
           })}
         </ul>
       )}
+
+      {/* Animated Slide-Over Receipt Drawer (Desktop) / Bottom Sheet (Mobile) */}
+      <AnimatePresence>
+        {openId && (
+          <div className="fixed inset-0 z-50 flex items-end justify-end sm:items-stretch" role="dialog" aria-modal="true" aria-label="Transaction receipt">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={closeReceipt}
+              className="fixed inset-0 bg-black/55 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ x: '100%', opacity: 0.8 }}
+              animate={{ x: 0, opacity: 1 }}
+              exit={{ x: '100%', opacity: 0.8 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+              className="relative z-10 flex h-[100dvh] w-full flex-col overflow-y-auto border-line bg-surface p-5 shadow-2xl sm:h-full sm:w-[440px] sm:border-l sm:p-6"
+            >
+              <div className="flex items-center justify-between gap-3 border-b border-line pb-4">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand">Ledger receipt</p>
+                  <h3 className="mt-0.5 text-lg font-bold text-ink">Transaction details</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeReceipt}
+                  aria-label="Close receipt"
+                  className="rounded-xl border border-line p-2 text-muted transition hover:border-brand/40 hover:text-ink"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-5 flex-1">
+                {receiptLoading && (
+                  <div className="space-y-3" role="status">
+                    <div className="skeleton h-14 rounded-2xl" />
+                    <div className="skeleton h-10 rounded-xl" />
+                    <div className="skeleton h-10 rounded-xl" />
+                    <div className="skeleton h-10 rounded-xl" />
+                  </div>
+                )}
+                {receiptError && <Alert tone="error">{receiptError}</Alert>}
+                {receipt && (
+                  <div className="space-y-5">
+                    <div className="rounded-2xl border border-line bg-canvas p-5 text-center">
+                      {normalizeTransactionStatus(receipt.tx_status) === 'completed' && (
+                        <div className="mb-3 flex justify-center">
+                          <AnimatedCheckmark size={48} />
+                        </div>
+                      )}
+                      <p className="text-xs font-medium text-muted">
+                        {receipt.direction === 'debit' ? 'Amount sent' : 'Amount received'}
+                      </p>
+                      <p className={`mt-1 text-3xl font-extrabold tabular-nums ${receipt.direction === 'credit' ? 'text-success' : 'text-ink'}`}>
+                        {formatSignedFpc(receipt.amount, receipt.direction)}
+                      </p>
+                      <div className="mt-3 flex justify-center">
+                        <StatusPill tone={statusTone(receipt.tx_status)}>
+                          {transactionStatusLabel(receipt.tx_status)}
+                        </StatusPill>
+                      </div>
+                    </div>
+
+                    <dl className="space-y-3 text-sm">
+                      <div className="flex items-start justify-between gap-4 border-b border-line-soft pb-2.5">
+                        <dt className="text-xs text-muted">Counterpart</dt>
+                        <dd className="text-right font-semibold text-ink">
+                          {receipt.counterpart_name}
+                          <span className="block text-xs font-normal text-muted">
+                            {roleLabel(receipt.counterpart_role)}
+                            {receipt.counterpart_facepay_id ? ` · ${receipt.counterpart_facepay_id}` : ''}
+                          </span>
+                        </dd>
+                      </div>
+                      <div className="flex items-start justify-between gap-4 border-b border-line-soft pb-2.5">
+                        <dt className="text-xs text-muted">Reference</dt>
+                        <dd className="flex flex-wrap items-center justify-end gap-1.5">
+                          <span className="break-all font-mono text-xs text-ink">{receipt.reference}</span>
+                          <CopyButton value={receipt.reference} label="Copy" copiedLabel="Copied" />
+                        </dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-4 border-b border-line-soft pb-2.5">
+                        <dt className="text-xs text-muted">Time</dt>
+                        <dd className="text-right text-xs text-ink">{formatDateTime(receipt.created_at)}</dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-4 border-b border-line-soft pb-2.5">
+                        <dt className="text-xs text-muted">Note</dt>
+                        <dd className="text-right text-xs text-ink">{receipt.note || 'No note'}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs text-muted">Transaction ID</dt>
+                        <dd className="mt-1 flex flex-wrap items-center gap-2 rounded-lg bg-canvas px-2.5 py-1.5">
+                          <span className="break-all font-mono text-[11px] text-muted">{receipt.id}</span>
+                          <CopyButton value={receipt.id} label="Copy" copiedLabel="Copied" />
+                        </dd>
+                      </div>
+                    </dl>
+
+                    <p className="rounded-xl border border-line bg-canvas p-3 text-xs leading-5 text-muted">
+                      Simulated FPC — no cash value. Counterparty wallet balances are strictly private and never included.
+                    </p>
+
+                    <div className="flex flex-wrap gap-2.5 pb-2">
+                      <button
+                        type="button"
+                        onClick={closeReceipt}
+                        className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-sm font-bold text-white shadow-sm shadow-brand/20 transition hover:bg-brand-strong"
+                      >
+                        Close receipt
+                      </button>
+                      {shareSupported && (
+                        <button
+                          type="button"
+                          onClick={() => void shareReceipt(receipt)}
+                          className="inline-flex items-center justify-center gap-2 rounded-xl border border-line bg-surface px-4 py-2.5 text-sm font-semibold text-ink transition hover:border-brand/35 hover:bg-soft-blue"
+                        >
+                          <Share2 className="h-4 w-4" /> Share
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

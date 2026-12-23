@@ -21,6 +21,7 @@ let cachedStatus: { value: DatabaseStatus; at: number } | null = null;
 
 const HARDENING_MIGRATION = SETUP_MIGRATION_FILES[0];
 const BIOMETRIC_MIGRATION = SETUP_MIGRATION_FILES[1];
+const PRIVACY_GESTURE_MIGRATION = SETUP_MIGRATION_FILES[2];
 
 /**
  * Read-only readiness probe for the public health endpoint. Checks that the
@@ -74,6 +75,19 @@ async function probeDatabase(): Promise<DatabaseStatus> {
       {
         migration: BIOMETRIC_MIGRATION,
         run: () => supabase.from('payment_biometric_verifications').select('id').limit(0),
+      },
+      // 20261222_privacy_gesture_onboarding_and_security.sql
+      {
+        migration: PRIVACY_GESTURE_MIGRATION,
+        run: () => supabase.from('profiles').select('gesture_enrolled').limit(0),
+      },
+      {
+        migration: PRIVACY_GESTURE_MIGRATION,
+        run: () => supabase.from('biometric_challenges').select('id').limit(0),
+      },
+      {
+        migration: PRIVACY_GESTURE_MIGRATION,
+        run: () => supabase.from('biometric_attempt_state').select('user_id').limit(0),
       },
     ];
     const results = await Promise.all(probes.map((probe) => probe.run()));

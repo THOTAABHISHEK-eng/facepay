@@ -82,7 +82,7 @@ test('hand landmark parsers accept 21 finite points and reject flags or bad valu
   assert.equal(isValidHandLandmarks([...landmarks.slice(0, 41), '1']), false);
   assert.equal(isValidHandLandmarks('landmarks'), false);
 
-  assert.deepEqual(parseHandLandmarksPayload({ landmarks }), { ok: true, value: { landmarks } });
+  assert.deepEqual(parseHandLandmarksPayload({ landmarks }), { ok: true, value: { landmarks, challenge: null } });
   assert.equal(parseHandLandmarksPayload({ landmarks, verified: true }).ok, false);
   assert.equal(parseHandLandmarksPayload({ landmarks, gesture: 'thumbs_up' }).ok, false);
   assert.equal(parseHandLandmarksPayload({ landmarks: landmarks.slice(0, 40) }).ok, false);

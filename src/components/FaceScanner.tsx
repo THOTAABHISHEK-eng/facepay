@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ScannerHudOverlay } from '@/components/AnimatedPrimitives';
+import { loadSharedFaceApi } from '@/lib/biometric-models';
 import { useStopCameraWhenHidden } from '@/lib/use-camera-lifecycle';
 
 type FaceScannerProps = {
@@ -25,14 +27,17 @@ function eyeAspectRatio(points: { x: number; y: number }[]) {
   return (distance(points[1], points[5]) + distance(points[2], points[4])) / (2 * distance(points[0], points[3]));
 }
 
-/** Consecutive detected frames required before automatic capture starts. */
-const AUTO_CAPTURE_STABLE_FRAMES = 8;
+/** Consecutive detected frames required before automatic capture starts (at ~5 FPS). */
+const AUTO_CAPTURE_STABLE_FRAMES = 4;
+/** Throttle continuous detection to ~5 FPS to reduce CPU and battery usage. */
+const DETECTION_INTERVAL_MS = 200;
 
 export default function FaceScanner({ onCapture, buttonLabel = 'Start face scan', disabled = false, samples = 1 }: FaceScannerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const faceApiRef = useRef<typeof import('@vladmandic/face-api') | null>(null);
   const livenessFrameRef = useRef<number | null>(null);
+  const lastDetectionRef = useRef(0);
   const mountedRef = useRef(true);
   const cameraActiveRef = useRef(false);
   const startRequestRef = useRef(0);
@@ -45,6 +50,7 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Start face scan'
   const [scanning, setScanning] = useState(false);
   const [blinkSeen, setBlinkSeen] = useState(false);
   const [facePresent, setFacePresent] = useState(false);
+  const [multipleFaces, setMultipleFaces] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const stopCamera = useCallback(() => {
@@ -64,6 +70,7 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Start face scan'
     if (mountedRef.current) {
       setCameraActive(false);
       setFacePresent(false);
+      setMultipleFaces(false);
     }
   }, []);
 
@@ -81,11 +88,13 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Start face scan'
       for (let s = 0; s < count; s++) {
         if (s > 0) await new Promise((resolve) => setTimeout(resolve, 150));
         if (!cameraActiveRef.current || !videoRef.current) throw new Error('Camera stopped before capture finished.');
-        const detection = await faceapi
-          .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 }))
+        const detections = await faceapi
+          .detectAllFaces(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 }))
           .withFaceLandmarks()
-          .withFaceDescriptor();
-        if (!detection) throw new Error('No face detected. Center your face in the outline and try again.');
+          .withFaceDescriptors();
+        if (detections.length === 0) throw new Error('No face detected. Center your face in the outline and try again.');
+        if (detections.length > 1) throw new Error('Multiple faces detected. Make sure only your face is visible.');
+        const detection = detections[0];
         for (let i = 0; i < 128; i++) sum[i] += detection.descriptor[i];
       }
       await onCapture(normalizeVector(sum));
@@ -100,7 +109,7 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Start face scan'
   }, [onCapture, samples, stopCamera]);
 
   const startLivenessLoop = useCallback(() => {
-    const tick = async () => {
+    const tick = async (now: number) => {
       if (!cameraActiveRef.current) {
         livenessFrameRef.current = null;
         return;
@@ -111,9 +120,14 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Start face scan'
         livenessFrameRef.current = requestAnimationFrame(tick);
         return;
       }
+      if (now - lastDetectionRef.current < DETECTION_INTERVAL_MS) {
+        livenessFrameRef.current = requestAnimationFrame(tick);
+        return;
+      }
+      lastDetectionRef.current = now;
       try {
-        const detection = await faceapi
-          .detectSingleFace(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 }))
+        const detections = await faceapi
+          .detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.45 }))
           .withFaceLandmarks();
         if (!cameraActiveRef.current) {
           livenessFrameRef.current = null;
@@ -123,10 +137,12 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Start face scan'
           livenessFrameRef.current = null;
           return;
         }
-        const present = Boolean(detection);
+        const multi = detections.length > 1;
+        setMultipleFaces(multi);
+        const present = detections.length === 1;
         setFacePresent(present);
-        if (detection) {
-          const landmarks = detection.landmarks;
+        if (present) {
+          const landmarks = detections[0].landmarks;
           const ear = (eyeAspectRatio(landmarks.getLeftEye()) + eyeAspectRatio(landmarks.getRightEye())) / 2;
           if (ear < 0.22) blinkClosedRef.current = true;
           if (blinkClosedRef.current && ear >= 0.24) {
@@ -137,7 +153,6 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Start face scan'
           stableFaceFramesRef.current += 1;
           if (stableFaceFramesRef.current >= AUTO_CAPTURE_STABLE_FRAMES) {
             stableFaceFramesRef.current = 0;
-            // Capture starts automatically once the face is stable for a short moment.
             void handleScan();
             livenessFrameRef.current = null;
             return;
@@ -147,13 +162,11 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Start face scan'
         }
       } catch {
         stableFaceFramesRef.current = 0;
-        // The blink cue is a best-effort visual capture cue only; it is not
-        // certified liveness proof and never authorizes a payment. The server
-        // compares the captured embedding with the enrolled template.
       }
       if (cameraActiveRef.current && !scanningRef.current) livenessFrameRef.current = requestAnimationFrame(tick);
       else livenessFrameRef.current = null;
     };
+    lastDetectionRef.current = 0;
     livenessFrameRef.current = requestAnimationFrame(tick);
   }, [handleScan]);
 
@@ -218,12 +231,7 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Start face scan'
     let cancelled = false;
     async function loadModels() {
       try {
-        const faceapi = await import('@vladmandic/face-api');
-        await Promise.all([
-          faceapi.nets.tinyFaceDetector.loadFromUri('/models'),
-          faceapi.nets.faceLandmark68Net.loadFromUri('/models'),
-          faceapi.nets.faceRecognitionNet.loadFromUri('/models'),
-        ]);
+        const faceapi = await loadSharedFaceApi();
         if (!cancelled) {
           faceApiRef.current = faceapi;
           setModelsLoaded(true);
@@ -250,18 +258,25 @@ export default function FaceScanner({ onCapture, buttonLabel = 'Start face scan'
           </div>
         )}
         {cameraActive && (
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3">
-            <svg viewBox="0 0 220 300" className={`h-64 w-48 transition ${facePresent ? 'text-soft-teal' : 'text-soft-blue/80'}`} aria-hidden="true">
-              <path d="M110 10 C58 10 27 55 27 125 C27 197 60 277 110 290 C160 277 193 197 193 125 C193 55 162 10 110 10 Z" fill="none" stroke="currentColor" strokeWidth="4" strokeDasharray="9 5" />
-            </svg>
-            <div className="rounded-full bg-ink/80 px-3 py-1 text-xs text-white backdrop-blur">
-              {scanning
-                ? 'Capturing face and verifying automatically…'
-                : facePresent
-                  ? 'Face detected · hold still, scanning automatically'
-                  : 'Place your face inside the face outline'}
+          <>
+            <ScannerHudOverlay
+              active={cameraActive}
+              detected={facePresent && !multipleFaces}
+              scanning={scanning}
+              hasError={multipleFaces || Boolean(error)}
+            />
+            <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+              <div className="rounded-full border border-white/15 bg-black/75 px-3.5 py-1.5 text-xs font-medium text-white backdrop-blur-md">
+                {scanning
+                  ? 'Capturing face and verifying…'
+                  : multipleFaces
+                    ? 'Multiple faces detected · show only your face'
+                    : facePresent
+                      ? 'Face locked · hold still, scanning…'
+                      : 'Place your face inside the reticle'}
+              </div>
             </div>
-          </div>
+          </>
         )}
       </div>
       {cameraActive && (

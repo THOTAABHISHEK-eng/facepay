@@ -1,12 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DrawingUtils, FilesetResolver, HandLandmarker, type NormalizedLandmark } from '@mediapipe/tasks-vision';
+import { DrawingUtils, HandLandmarker, type NormalizedLandmark } from '@mediapipe/tasks-vision';
+import { ScannerHudOverlay } from '@/components/AnimatedPrimitives';
+import { loadSharedHandLandmarker } from '@/lib/biometric-models';
 import { useStopCameraWhenHidden } from '@/lib/use-camera-lifecycle';
 
-const MODEL_URL = '/models/hand_landmarker.task';
-const WASM_URL = '/mediapipe/wasm';
-const STABLE_FRAMES_REQUIRED = 8;
+const STABLE_FRAMES_REQUIRED = 4;
+const DETECTION_INTERVAL_MS = 160;
 
 type HandPoint = NormalizedLandmark;
 type GestureCue = 'thumbs_up' | 'open_palm' | null;
@@ -130,32 +131,10 @@ export default function HandGestureScanner({ onCapture, disabled = false }: Hand
     let cancelled = false;
     async function loadModel() {
       try {
-        const fileset = await FilesetResolver.forVisionTasks(WASM_URL);
-        let landmarker: HandLandmarker;
-        try {
-          landmarker = await HandLandmarker.createFromOptions(fileset, {
-            baseOptions: { modelAssetPath: MODEL_URL, delegate: 'GPU' },
-            runningMode: 'VIDEO',
-            numHands: 1,
-            minHandDetectionConfidence: 0.65,
-            minHandPresenceConfidence: 0.65,
-            minTrackingConfidence: 0.65,
-          });
-        } catch {
-          landmarker = await HandLandmarker.createFromOptions(fileset, {
-            baseOptions: { modelAssetPath: MODEL_URL, delegate: 'CPU' },
-            runningMode: 'VIDEO',
-            numHands: 1,
-            minHandDetectionConfidence: 0.55,
-            minHandPresenceConfidence: 0.55,
-            minTrackingConfidence: 0.55,
-          });
-        }
+        const landmarker = await loadSharedHandLandmarker();
         if (!cancelled) {
           landmarkerRef.current = landmarker;
           setModelState('ready');
-        } else {
-          landmarker.close();
         }
       } catch (err) {
         if (!cancelled) {
@@ -173,7 +152,6 @@ export default function HandGestureScanner({ onCapture, disabled = false }: Hand
       cancelled = true;
       mountedRef.current = false;
       stopCamera();
-      landmarkerRef.current?.close();
       landmarkerRef.current = null;
     };
   }, [stopCamera]);
@@ -191,7 +169,7 @@ export default function HandGestureScanner({ onCapture, disabled = false }: Hand
         rafRef.current = requestAnimationFrame(scanFrame);
         return;
       }
-      if (now - lastDetectionRef.current < 80) {
+      if (now - lastDetectionRef.current < DETECTION_INTERVAL_MS) {
         rafRef.current = requestAnimationFrame(scanFrame);
         return;
       }
@@ -211,8 +189,8 @@ export default function HandGestureScanner({ onCapture, disabled = false }: Hand
       const hand = result.landmarks[0] as HandPoint[] | undefined;
       if (hand && hand.length >= 21) {
         const drawing = new DrawingUtils(ctx);
-        drawing.drawConnectors(hand, HandLandmarker.HAND_CONNECTIONS, { color: '#2563EB', lineWidth: 3 });
-        drawing.drawLandmarks(hand, { color: '#0F766E', lineWidth: 1, radius: 4 });
+        drawing.drawConnectors(hand, HandLandmarker.HAND_CONNECTIONS, { color: '#60a5fa', lineWidth: 3 });
+        drawing.drawLandmarks(hand, { color: '#2dd4bf', lineWidth: 1.5, radius: 4.5 });
 
         const nextCue = classifyCue(hand);
         if (mountedRef.current) setCue(nextCue);
@@ -334,9 +312,19 @@ export default function HandGestureScanner({ onCapture, disabled = false }: Hand
           </div>
         )}
         {cameraActive && (
-          <div className="pointer-events-none absolute left-3 top-3 rounded-lg bg-ink/80 px-3 py-2 text-xs text-white backdrop-blur">
-            {submitting ? 'Submitting confirmation gesture…' : cueLabel(cue)}
-          </div>
+          <>
+            <ScannerHudOverlay
+              active={cameraActive}
+              detected={Boolean(cue)}
+              scanning={submitting}
+              hasError={Boolean(error)}
+            />
+            <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+              <div className="rounded-full border border-white/15 bg-black/75 px-3.5 py-1.5 text-xs font-medium text-white backdrop-blur-md">
+                {submitting ? 'Verifying confirmation gesture…' : cueLabel(cue)}
+              </div>
+            </div>
+          </>
         )}
       </div>
       <div className="flex items-center justify-between gap-3 text-xs">

@@ -5,9 +5,12 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useMe } from '@/lib/use-me';
 import { apiPost } from '@/lib/client-api';
+import { getBiometricSetupStatus } from '@/lib/biometrics';
 import type {
+  BiometricChallengeResponse,
   ConsentResponse,
   EnrollFaceResponse,
+  EnrollGestureResponse,
   EnrollPalmResponse,
   VerifyFaceResponse,
 } from '@/lib/types';
@@ -15,14 +18,22 @@ import {
   Alert,
   BrandHeader,
   Card,
-  FaceMarkIcon,
-  LockIcon,
+  CheckIcon,
   PageIntro,
   SimulationBadge,
   StatusPill,
   primaryButtonClass,
   secondaryButtonClass,
 } from '@/components/ui';
+
+const HandGestureScanner = dynamic(() => import('@/components/HandGestureScanner'), {
+  ssr: false,
+  loading: () => (
+    <div className="flex aspect-[4/3] items-center justify-center rounded-xl border border-line bg-canvas text-sm text-muted">
+      Loading gesture scanner…
+    </div>
+  ),
+});
 
 const FaceScanner = dynamic(() => import('@/components/FaceScanner'), {
   ssr: false,
@@ -37,12 +48,13 @@ const PalmVerificationScanner = dynamic(() => import('@/components/PalmVerificat
   ssr: false,
   loading: () => (
     <div className="flex aspect-[4/3] items-center justify-center rounded-xl border border-line bg-canvas text-sm text-muted">
-      Loading palm-landmark scanner…
+      Loading palm scanner…
     </div>
   ),
 });
 
-type ScanMode = 'enroll' | 'verify';
+type StepId = 'gesture' | 'face' | 'palm';
+type FaceScanMode = 'enroll' | 'verify';
 
 export default function EnrollFacePage() {
   const { me, loading, error: loadError, refresh, signOut } = useMe('customer');
@@ -50,33 +62,35 @@ export default function EnrollFacePage() {
   const [consentBusy, setConsentBusy] = useState(false);
   const [consentError, setConsentError] = useState<string | null>(null);
 
-  const [faceBusy, setFaceBusy] = useState(false);
-  const [faceError, setFaceError] = useState<string | null>(null);
-  const [faceMessage, setFaceMessage] = useState<string | null>(null);
-  const [faceMode, setFaceMode] = useState<ScanMode>('enroll');
+  const [activeStep, setActiveStep] = useState<StepId>('gesture');
+  const [scannerOpen, setScannerOpen] = useState(false);
+
+  const [busy, setBusy] = useState(false);
+  const [stepError, setStepError] = useState<string | null>(null);
+  const [stepMessage, setStepMessage] = useState<string | null>(null);
+  const [faceMode, setFaceMode] = useState<FaceScanMode>('enroll');
   const [verifyMatched, setVerifyMatched] = useState<boolean | null>(null);
 
-  const [faceScannerOpen, setFaceScannerOpen] = useState(false);
-  const [palmBusy, setPalmBusy] = useState(false);
-  const [palmError, setPalmError] = useState<string | null>(null);
-  const [palmMessage, setPalmMessage] = useState<string | null>(null);
-  const [palmScannerOpen, setPalmScannerOpen] = useState(false);
-
-  const faceEnrolled = Boolean(me?.profile.face_enrolled);
-  const palmEnrolled = Boolean(me?.profile.palm_enrolled);
-  const consentActive = Boolean(
-    me?.profile.biometric_consent_at && !me?.profile.biometric_consent_revoked_at
-  );
-  const setupComplete = consentActive && faceEnrolled && palmEnrolled;
+  const status = me ? getBiometricSetupStatus(me.profile) : null;
 
   useEffect(() => {
-    if (me) {
-      setFaceMode(me.profile.face_enrolled ? 'verify' : 'enroll');
-    }
-    // Only re-sync when the enrolled flag changes, so the user can switch to
-    // "Replace template" without the effect immediately flipping back.
+    if (!status) return;
+    if (!status.gestureEnrolled) setActiveStep('gesture');
+    else if (!status.faceEnrolled) setActiveStep('face');
+    else if (!status.palmEnrolled) setActiveStep('palm');
+    // Only run when enrollment flags transition.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [faceEnrolled]);
+  }, [status?.gestureEnrolled, status?.faceEnrolled, status?.palmEnrolled]);
+
+  useEffect(() => {
+    if (status) setFaceMode(status.faceEnrolled ? 'verify' : 'enroll');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status?.faceEnrolled]);
+
+  const requestChallenge = async (purpose: 'enroll_gesture' | 'enroll_face' | 'enroll_palm'): Promise<string | null> => {
+    const res = await apiPost<BiometricChallengeResponse>('/api/biometrics/challenge', { purpose });
+    return res.ok ? res.data.challenge : null;
+  };
 
   const enableConsent = async () => {
     setConsentBusy(true);
@@ -91,22 +105,40 @@ export default function EnrollFacePage() {
     setConsentBusy(false);
   };
 
+  const handleGestureCapture = async (landmarks: number[]) => {
+    if (!me) return;
+    setBusy(true);
+    setStepError(null);
+    setStepMessage(null);
+    try {
+      const challenge = await requestChallenge('enroll_gesture');
+      const result = await apiPost<EnrollGestureResponse>('/api/biometrics/gesture', {
+        landmarks,
+        challenge,
+        model_version: 1,
+      });
+      if (!result.ok) {
+        setStepError(result.message);
+        return;
+      }
+      await refresh();
+      setScannerOpen(false);
+      setStepMessage(
+        `Gesture verified (${result.data.gesture_type === 'thumbs_up' ? 'thumbs-up' : 'open palm'}). Proceed to the next step.`
+      );
+    } catch {
+      setStepError('Gesture verification failed. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleFaceCapture = async (embedding: number[]) => {
     if (!me) return;
-    if (
-      !Array.isArray(embedding) ||
-      embedding.length !== 128 ||
-      !embedding.every((value) => typeof value === 'number' && Number.isFinite(value))
-    ) {
-      setFaceError('The capture did not produce a valid 128-value template. Hold still and try again.');
-      return;
-    }
-
-    setFaceBusy(true);
-    setFaceError(null);
-    setFaceMessage(null);
+    setBusy(true);
+    setStepError(null);
+    setStepMessage(null);
     setVerifyMatched(null);
-
     try {
       if (faceMode === 'enroll') {
         const result = await apiPost<EnrollFaceResponse>('/api/biometrics/enroll', {
@@ -115,49 +147,39 @@ export default function EnrollFacePage() {
           sample_count: 3,
         });
         if (!result.ok) {
-          setFaceError(result.message);
+          setStepError(result.message);
           return;
         }
         await refresh();
-        setFaceMessage(
-          `Face template saved (model version ${result.data.model_version}). Only one current face template is kept for your account, and you can replace or delete it later.`
-        );
+        setScannerOpen(false);
+        setStepMessage('Face template enrolled securely. Only one current template is kept.');
         setFaceMode('verify');
       } else {
         const result = await apiPost<VerifyFaceResponse>('/api/biometrics/verify', { embedding });
         if (!result.ok) {
-          setFaceError(result.message);
+          setStepError(result.message);
           return;
         }
         setVerifyMatched(Boolean(result.data.matched));
-        setFaceMessage(
-          result.data.message ||
-            'Face self-check only. Payment authorization requires intent-bound face, palm, and gesture verification.'
+        setScannerOpen(false);
+        setStepMessage(
+          result.data.matched
+            ? 'Self-check passed — matched your enrolled face template.'
+            : 'Self-check did not match your enrolled face template. Try again in good lighting.'
         );
       }
-      // Capture finished: close the scanner so the camera is released immediately.
-      setFaceScannerOpen(false);
     } catch {
-      setFaceError('The face capture step could not finish. Check your camera and try again.');
+      setStepError('Face scan failed. Check your camera and try again.');
     } finally {
-      setFaceBusy(false);
+      setBusy(false);
     }
   };
 
   const handlePalmCapture = async (landmarks: number[]) => {
     if (!me) return;
-    if (
-      !Array.isArray(landmarks) ||
-      landmarks.length !== 42 ||
-      !landmarks.every((value) => typeof value === 'number' && Number.isFinite(value))
-    ) {
-      setPalmError('The capture did not produce 21 valid hand landmarks. Hold your open palm steady and try again.');
-      return;
-    }
-
-    setPalmBusy(true);
-    setPalmError(null);
-    setPalmMessage(null);
+    setBusy(true);
+    setStepError(null);
+    setStepMessage(null);
     try {
       const result = await apiPost<EnrollPalmResponse>('/api/biometrics/palm', {
         landmarks,
@@ -165,19 +187,25 @@ export default function EnrollFacePage() {
         sample_count: 1,
       });
       if (!result.ok) {
-        setPalmError(result.message);
+        setStepError(result.message);
         return;
       }
       await refresh();
-      setPalmMessage(
-        `Palm template saved (model version ${result.data.model_version}). The server stored a 42-value hand-landmark geometry descriptor, not a camera image.`
-      );
-      setPalmScannerOpen(false);
+      setScannerOpen(false);
+      setStepMessage('Palm geometry template enrolled securely.');
     } catch {
-      setPalmError('The palm capture step could not finish. Check your camera and try again.');
+      setStepError('Palm verification failed. Please try again.');
     } finally {
-      setPalmBusy(false);
+      setBusy(false);
     }
+  };
+
+  const selectStep = (step: StepId) => {
+    setActiveStep(step);
+    setScannerOpen(false);
+    setStepError(null);
+    setStepMessage(null);
+    setVerifyMatched(null);
   };
 
   if (loading) {
@@ -185,13 +213,13 @@ export default function EnrollFacePage() {
       <>
         <BrandHeader roleLabel="Customer" />
         <main id="main-content" className="flex flex-1 items-center justify-center px-4 py-16 text-muted">
-          <p role="status">Loading your account…</p>
+          <p role="status">Loading biometric setup…</p>
         </main>
       </>
     );
   }
 
-  if (!me) {
+  if (!me || !status) {
     return (
       <>
         <BrandHeader roleLabel="Customer" />
@@ -210,322 +238,243 @@ export default function EnrollFacePage() {
     );
   }
 
+  const steps: ReadonlyArray<{ id: StepId; number: number; title: string; subtitle: string; done: boolean }> = [
+    { id: 'gesture', number: 1, title: 'Gesture', subtitle: 'Thumbs-up or open palm', done: status.gestureEnrolled },
+    { id: 'face', number: 2, title: 'Face', subtitle: 'Numeric face template', done: status.faceEnrolled },
+    { id: 'palm', number: 3, title: 'Palm', subtitle: 'Open-palm geometry', done: status.palmEnrolled },
+  ];
+
   return (
     <>
       <BrandHeader
         roleLabel="Customer"
         right={
           <Link href="/customer/dashboard" className={secondaryButtonClass}>
-            Back to dashboard
+            Dashboard
           </Link>
         }
       />
 
-      <main id="main-content" className="mx-auto w-full max-w-4xl flex-1 space-y-6 px-4 py-8 sm:px-6">
+      <main id="main-content" className="mx-auto w-full max-w-3xl flex-1 space-y-6 px-4 py-8 sm:px-6">
         <PageIntro
-          eyebrow="Required setup"
-          title="Biometric payment setup"
-          description="Every payment requires face recognition, an open-palm check, and a deliberate confirmation gesture. Record consent and enroll both templates before starting a payment review. Receiving simulated FPC does not require this setup."
+          eyebrow="Mandatory onboarding"
+          title="Biometric verification setup"
+          description="Complete all three steps to unlock payments. Cameras stay off until you press Start and close automatically after each capture."
         />
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <SimulationBadge />
-          <StatusPill tone={consentActive ? 'success' : 'neutral'}>
-            {consentActive ? 'Consent active' : 'Consent required'}
-          </StatusPill>
-          <StatusPill tone={faceEnrolled ? 'success' : 'info'}>
-            {faceEnrolled ? `Face enrolled · v${me.profile.face_model_version}` : 'Face not enrolled'}
-          </StatusPill>
-          <StatusPill tone={palmEnrolled ? 'success' : 'info'}>
-            {palmEnrolled ? `Palm enrolled · v${me.profile.palm_model_version}` : 'Palm not enrolled'}
+          <StatusPill tone={status.complete ? 'success' : 'warning'}>
+            {status.complete ? 'All 3 steps complete' : `${status.completedCount} of 3 complete`}
           </StatusPill>
         </div>
 
-        {setupComplete && (
+        {status.complete && (
           <Alert tone="success">
-            Biometric setup is complete. You will still verify face, palm, and gesture in order for every individual
-            payment before it can be confirmed.
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span>All three mandatory biometric steps are complete. Payments are now unlocked.</span>
+              <Link href="/customer/dashboard?tab=pay" className={`${primaryButtonClass} px-3.5 py-2 text-xs`}>
+                Go to Pay
+              </Link>
+            </div>
           </Alert>
         )}
 
-        <div className="grid gap-5 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        {consentError && <Alert tone="error">{consentError}</Alert>}
+
+        {!status.consentActive ? (
           <Card className="space-y-4">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-soft-blue text-brand-strong">
-              <FaceMarkIcon className="h-5 w-5" />
-            </span>
-            <h2 className="text-base font-bold text-ink">What setup stores and how payments are verified</h2>
-            <ul className="space-y-2.5 text-sm leading-6 text-muted">
-              <li className="flex gap-2.5">
-                <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-brand" />
-                Nothing is captured until you record explicit biometric consent and then start a camera and capture.
-              </li>
-              <li className="flex gap-2.5">
-                <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-brand" />
-                Face setup stores one numeric 128-value template with your account. Palm setup sends 21 hand landmarks
-                to the server, which checks open-palm geometry and stores a rotation/scale-normalised 42-value geometry
-                descriptor. Camera frames are not uploaded or stored.
-              </li>
-              <li className="flex gap-2.5">
-                <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-brand" />
-                Palm verification uses MediaPipe hand-landmark geometry — it is not palmprint or palm-vein recognition.
-              </li>
-              <li className="flex gap-2.5">
-                <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-brand" />
-                During each payment the server verifies face, then palm, then a deliberate thumbs-up or open-palm
-                gesture, and records short-lived one-time proofs bound to that payment review. Confirmation requires all
-                three proofs in order.
-              </li>
-              <li className="flex gap-2.5">
-                <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-brand" />
-                This is a prototype, not certified identity verification or liveness detection. The blink cue in the
-                face scanner is a visual capture cue only. Image and hand matching can fail or be fooled.
-              </li>
-              <li className="flex gap-2.5">
-                <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-brand" />
-                You can delete templates any time from Profile. Deleting your face template also removes your palm
-                template and withdraws consent; payments stay blocked until setup is completed again.
-              </li>
-            </ul>
-            <div className="flex items-start gap-2.5 rounded-xl bg-canvas p-3 text-xs leading-5 text-muted">
-              <LockIcon className="mt-0.5 h-4 w-4 shrink-0 text-muted" />
-              Templates are protected by database row-level security and bounded server functions. Similarity scores
-              are never shown to the browser.
-            </div>
+            <h2 className="text-base font-bold text-ink">Before you start: biometric consent</h2>
+            <p className="text-sm leading-6 text-muted">
+              FacePay stores numeric templates only — never camera frames or videos. Palm checks use hand-landmark
+              geometry (not palmprint/vein scans), and the blink cue is a capture cue rather than certified liveness. You
+              can delete your templates and withdraw consent anytime in Profile &amp; Security.
+            </p>
+            <button
+              type="button"
+              disabled={consentBusy}
+              onClick={() => void enableConsent()}
+              className={primaryButtonClass}
+            >
+              {consentBusy ? 'Saving…' : 'Give consent & continue'}
+            </button>
           </Card>
+        ) : (
+          <>
+            <ol className="grid gap-3 sm:grid-cols-3">
+              {steps.map((step) => {
+                const isActive = activeStep === step.id;
+                return (
+                  <li key={step.id}>
+                    <button
+                      type="button"
+                      onClick={() => selectStep(step.id)}
+                      className={`flex w-full items-center gap-3 rounded-2xl border p-4 text-left transition ${
+                        isActive
+                          ? 'border-brand bg-soft-blue/60'
+                          : step.done
+                            ? 'border-teal/30 bg-soft-teal/40'
+                            : 'border-line bg-surface hover:border-brand/35'
+                      }`}
+                    >
+                      <span
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                          step.done ? 'bg-teal text-white' : isActive ? 'bg-brand text-white' : 'bg-canvas text-muted'
+                        }`}
+                      >
+                        {step.done ? <CheckIcon className="h-4 w-4" /> : step.number}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-ink">{step.title}</p>
+                        <p className="truncate text-xs text-muted">{step.done ? 'Complete' : step.subtitle}</p>
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
 
-          <div className="space-y-4">
-            {consentError && <Alert tone="error">{consentError}</Alert>}
+            <Card className="space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold text-ink">
+                    {activeStep === 'gesture'
+                      ? 'Step 1 · Gesture verification'
+                      : activeStep === 'face'
+                        ? 'Step 2 · Face enrollment'
+                        : 'Step 3 · Palm enrollment'}
+                  </h2>
+                  <p className="mt-1 text-sm text-muted">
+                    {activeStep === 'gesture'
+                      ? 'Show a clear thumbs-up or open palm and hold steady.'
+                      : activeStep === 'face'
+                        ? 'Center only your face inside the outline. Multiple faces are rejected.'
+                        : 'Show a clearly open palm with all fingers extended.'}
+                  </p>
+                </div>
+                <StatusPill
+                  tone={
+                    (activeStep === 'gesture' && status.gestureEnrolled) ||
+                    (activeStep === 'face' && status.faceEnrolled) ||
+                    (activeStep === 'palm' && status.palmEnrolled)
+                      ? 'success'
+                      : 'neutral'
+                  }
+                >
+                  {(activeStep === 'gesture' && status.gestureEnrolled) ||
+                  (activeStep === 'face' && status.faceEnrolled) ||
+                  (activeStep === 'palm' && status.palmEnrolled)
+                    ? 'Enrolled'
+                    : 'Required'}
+                </StatusPill>
+              </div>
 
-            {!consentActive ? (
-              <Card>
-                <h2 className="text-base font-bold text-ink">Record biometric consent</h2>
-                <p className="mt-2 text-sm leading-6 text-muted">
-                  FacePay needs your explicit consent before enrolling a face or palm template or verifying a payment.
-                  Payments stay disabled until consent is recorded and both templates are enrolled. You can withdraw
-                  consent and delete templates any time from Profile.
-                </p>
-                <div className="mt-4 flex flex-wrap gap-3">
+              {stepMessage && (
+                <Alert tone={verifyMatched === false ? 'info' : 'success'}>{stepMessage}</Alert>
+              )}
+              {stepError && <Alert tone="error">{stepError}</Alert>}
+
+              {activeStep === 'face' && status.faceEnrolled && (
+                <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    disabled={consentBusy}
-                    onClick={() => void enableConsent()}
-                    className={primaryButtonClass}
+                    onClick={() => {
+                      setFaceMode('verify');
+                      setScannerOpen(false);
+                      setStepMessage(null);
+                      setStepError(null);
+                    }}
+                    className={faceMode === 'verify' ? primaryButtonClass : secondaryButtonClass}
                   >
-                    {consentBusy ? 'Saving consent…' : 'I understand — record biometric consent'}
+                    Self-check
                   </button>
-                  <Link href="/customer/dashboard" className={secondaryButtonClass}>
-                    Back to dashboard
-                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFaceMode('enroll');
+                      setScannerOpen(false);
+                      setStepMessage(null);
+                      setStepError(null);
+                    }}
+                    className={faceMode === 'enroll' ? primaryButtonClass : secondaryButtonClass}
+                  >
+                    Replace template
+                  </button>
                 </div>
-              </Card>
-            ) : (
-              <>
-                <Card className="space-y-5">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <h2 className="text-base font-bold text-ink">
-                        {faceEnrolled ? 'Face template enrolled' : 'Step 1 · Enroll your face template'}
-                      </h2>
-                      <p className="mt-1 text-sm leading-6 text-muted">
-                        Position your face in the outline and press Start face scan. Capture begins automatically once
-                        your face is steady; scanning again replaces your previous face template, and only one face
-                        template is kept.
-                      </p>
-                    </div>
-                    <StatusPill tone={faceEnrolled ? 'success' : 'neutral'}>
-                      {faceEnrolled ? `Enrolled · model v${me.profile.face_model_version}` : 'Not enrolled'}
-                    </StatusPill>
-                  </div>
+              )}
 
-                  {faceMessage && !faceBusy && (
-                    <Alert tone={verifyMatched === false ? 'info' : 'success'}>
-                      {verifyMatched !== null && (
-                        <span className="mb-1 block font-semibold">
-                          {verifyMatched
-                            ? 'Self-check result: similar to your stored face template.'
-                            : 'Self-check result: not similar enough to your stored face template.'}
-                        </span>
-                      )}
-                      {faceMessage}
-                    </Alert>
+              {scannerOpen ? (
+                <div className="space-y-3">
+                  {activeStep === 'gesture' && (
+                    <HandGestureScanner disabled={busy} onCapture={handleGestureCapture} />
                   )}
-                  {faceError && <Alert tone="error">{faceError}</Alert>}
-
-                  {faceEnrolled && (
-                    <div className="flex flex-wrap gap-2" role="group" aria-label="Choose face setup action">
-                      <button
-                        type="button"
-                        aria-pressed={faceMode === 'verify'}
-                        onClick={() => {
-                          setFaceMode('verify');
-                          setFaceScannerOpen(false);
-                          setFaceError(null);
-                          setFaceMessage(null);
-                          setVerifyMatched(null);
-                        }}
-                        disabled={faceBusy}
-                        className={faceMode === 'verify' ? primaryButtonClass : secondaryButtonClass}
-                      >
-                        Self-check
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={faceMode === 'enroll'}
-                        onClick={() => {
-                          setFaceMode('enroll');
-                          setFaceScannerOpen(false);
-                          setFaceError(null);
-                          setFaceMessage(null);
-                          setVerifyMatched(null);
-                        }}
-                        disabled={faceBusy}
-                        className={faceMode === 'enroll' ? primaryButtonClass : secondaryButtonClass}
-                      >
-                        Replace template
-                      </button>
-                    </div>
+                  {activeStep === 'face' && (
+                    <FaceScanner
+                      samples={3}
+                      disabled={busy}
+                      buttonLabel={
+                        busy
+                          ? 'Saving…'
+                          : faceMode === 'verify'
+                            ? 'Scan & self-check'
+                            : 'Scan & save face'
+                      }
+                      onCapture={handleFaceCapture}
+                    />
                   )}
-
-                  <p className="text-sm leading-6 text-muted">
-                    {faceMode === 'verify'
-                      ? 'Self-check compares a new capture with your stored face template. The result is shown as match / no match only. It is informational and never authorizes a payment by itself.'
-                      : 'The camera stays off until you open the scanner and press “Start face scan”. Only the numeric 128-value embedding leaves your browser, and only after the automatic scan completes.'}
-                  </p>
-
-                  {faceScannerOpen ? (
-                    <div className="space-y-3">
-                      <FaceScanner
-                        samples={3}
-                        disabled={faceBusy}
-                        buttonLabel={
-                          faceBusy
-                            ? 'Saving…'
-                            : faceMode === 'verify'
-                              ? 'Scan & run self-check'
-                              : faceEnrolled
-                                ? 'Scan & replace face template'
-                                : 'Scan & save face template'
-                        }
-                        onCapture={handleFaceCapture}
-                      />
-                      <button
-                        type="button"
-                        disabled={faceBusy}
-                        onClick={() => setFaceScannerOpen(false)}
-                        className={secondaryButtonClass}
-                      >
-                        Close face scanner
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap items-center gap-3">
-                      <button
-                        type="button"
-                        disabled={faceBusy}
-                        onClick={() => {
-                          setFaceError(null);
-                          setFaceMessage(null);
-                          setVerifyMatched(null);
-                          setFaceScannerOpen(true);
-                        }}
-                        className={faceEnrolled ? primaryButtonClass : secondaryButtonClass}
-                      >
-                        {faceEnrolled
-                          ? faceMode === 'verify'
-                            ? 'Open face self-check camera'
-                            : 'Open face replacement camera'
-                          : 'Open face enrollment camera'}
-                      </button>
-                      <span className="text-xs leading-5 text-muted">
-                        Camera stays off until you open the scanner and press its Start face scan button.
-                      </span>
-                    </div>
+                  {activeStep === 'palm' && (
+                    <PalmVerificationScanner
+                      disabled={busy}
+                      buttonLabel={busy ? 'Saving…' : 'Start palm camera'}
+                      onCapture={handlePalmCapture}
+                    />
                   )}
-                </Card>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setScannerOpen(false)}
+                    className={secondaryButtonClass}
+                  >
+                    Cancel scan
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setStepError(null);
+                    setStepMessage(null);
+                    setVerifyMatched(null);
+                    setScannerOpen(true);
+                  }}
+                  className={primaryButtonClass}
+                >
+                  {activeStep === 'gesture'
+                    ? status.gestureEnrolled
+                      ? 'Re-verify gesture'
+                      : 'Start gesture camera'
+                    : activeStep === 'face'
+                      ? status.faceEnrolled && faceMode === 'verify'
+                        ? 'Open self-check camera'
+                        : 'Open face camera'
+                      : status.palmEnrolled
+                        ? 'Replace palm template'
+                        : 'Start palm camera'}
+                </button>
+              )}
+            </Card>
+          </>
+        )}
 
-                <Card className="space-y-5">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <h2 className="text-base font-bold text-ink">
-                        {palmEnrolled ? 'Palm template enrolled' : 'Step 2 · Enroll your open-palm template'}
-                      </h2>
-                      <p className="mt-1 text-sm leading-6 text-muted">
-                        Show a clearly open palm with all fingers extended and hold steady. The server checks
-                        open-palm geometry and stores a 42-value hand-landmark geometry descriptor. This is
-                        hand-landmark geometry, not palmprint or palm-vein recognition.
-                      </p>
-                    </div>
-                    <StatusPill tone={palmEnrolled ? 'success' : 'neutral'}>
-                      {palmEnrolled ? `Enrolled · model v${me.profile.palm_model_version}` : 'Not enrolled'}
-                    </StatusPill>
-                  </div>
-
-                  {palmMessage && !palmBusy && <Alert tone="success">{palmMessage}</Alert>}
-                  {palmError && <Alert tone="error">{palmError}</Alert>}
-
-                  {palmScannerOpen ? (
-                    <div className="space-y-3">
-                      <PalmVerificationScanner
-                        disabled={palmBusy}
-                        buttonLabel={palmBusy ? 'Saving palm template…' : 'Start palm enrollment camera'}
-                        onCapture={handlePalmCapture}
-                      />
-                      <button
-                        type="button"
-                        disabled={palmBusy}
-                        onClick={() => {
-                          setPalmError(null);
-                          setPalmScannerOpen(false);
-                        }}
-                        className={secondaryButtonClass}
-                      >
-                        Close palm scanner
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap gap-3">
-                      <button
-                        type="button"
-                        disabled={palmBusy}
-                        onClick={() => {
-                          setPalmError(null);
-                          setPalmMessage(null);
-                          setPalmScannerOpen(true);
-                        }}
-                        className={palmEnrolled ? secondaryButtonClass : primaryButtonClass}
-                      >
-                        {palmBusy
-                          ? 'Saving palm template…'
-                          : palmEnrolled
-                            ? 'Replace palm template'
-                            : 'Enroll palm template'}
-                      </button>
-                      {palmEnrolled && (
-                        <span className="self-center text-xs text-muted">
-                          Palm template is stored on the server; the camera is off until you start it.
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </Card>
-              </>
-            )}
-
-            <div className="flex flex-wrap gap-3">
-              <Link href="/customer/dashboard" className={secondaryButtonClass}>
-                Back to dashboard
-              </Link>
-              <Link href="/customer/dashboard?tab=profile" className={secondaryButtonClass}>
-                Manage or delete templates in Profile
-              </Link>
-            </div>
-          </div>
+        <div className="flex flex-wrap gap-3">
+          <Link href="/customer/dashboard" className={secondaryButtonClass}>
+            Back to dashboard
+          </Link>
+          <Link href="/customer/dashboard?tab=profile" className={secondaryButtonClass}>
+            Profile &amp; Security
+          </Link>
         </div>
-
-        <p className="text-center text-xs leading-5 text-muted">
-          To delete your templates or withdraw consent, open Profile on your customer dashboard. Deleting your face
-          template also deletes your palm template and withdraws consent.
-        </p>
       </main>
     </>
   );

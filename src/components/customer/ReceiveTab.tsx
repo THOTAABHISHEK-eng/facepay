@@ -147,13 +147,17 @@ export default function ReceiveTab({ profile }: { profile: Profile }) {
             </div>
             {receiveLink ? (
               <>
-                <div className="rounded-2xl border border-line bg-white p-4">
+                <div className="relative rounded-2xl border border-teal/30 bg-white p-4 shadow-xl shadow-teal/15">
+                  <span className="pointer-events-none absolute -left-1 -top-1 h-5 w-5 rounded-tl-xl border-l-2 border-t-2 border-teal" />
+                  <span className="pointer-events-none absolute -right-1 -top-1 h-5 w-5 rounded-tr-xl border-r-2 border-t-2 border-teal" />
+                  <span className="pointer-events-none absolute -bottom-1 -left-1 h-5 w-5 rounded-bl-xl border-b-2 border-l-2 border-teal" />
+                  <span className="pointer-events-none absolute -bottom-1 -right-1 h-5 w-5 rounded-br-xl border-b-2 border-r-2 border-teal" />
                   <QRCodeSVG
                     value={receiveLink}
                     size={196}
                     marginSize={2}
                     bgColor="#ffffff"
-                    fgColor="#10253F"
+                    fgColor="#0f172a"
                     title="QR code linking to your FacePay receive page"
                   />
                 </div>

@@ -13,6 +13,9 @@ export const ERROR_CODES = [
   'BIOMETRIC_SEQUENCE',
   'BIOMETRIC_REPLAY',
   'BIOMETRIC_EXPIRED',
+  'BIOMETRIC_LOCKED',
+  'CHALLENGE_INVALID',
+  'CHALLENGE_EXPIRED',
   'INTENT_EXPIRED',
   'INTENT_STALE',
   'INTENT_ALREADY_USED',
@@ -41,6 +44,9 @@ const HTTP_STATUS_BY_CODE: Record<ErrorCode, number> = {
   BIOMETRIC_SEQUENCE: 409,
   BIOMETRIC_REPLAY: 409,
   BIOMETRIC_EXPIRED: 410,
+  BIOMETRIC_LOCKED: 429,
+  CHALLENGE_INVALID: 409,
+  CHALLENGE_EXPIRED: 410,
   INTENT_EXPIRED: 410,
   INTENT_STALE: 409,
   INTENT_ALREADY_USED: 409,
@@ -67,6 +73,9 @@ const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   BIOMETRIC_SEQUENCE: 'Complete biometric verification in order: face, then palm, then gesture.',
   BIOMETRIC_REPLAY: 'This biometric verification was already used. Repeat the required step.',
   BIOMETRIC_EXPIRED: 'A biometric verification step expired. Repeat the required verification steps.',
+  BIOMETRIC_LOCKED: 'Too many failed biometric attempts. Please wait a few minutes before trying again.',
+  CHALLENGE_INVALID: 'Biometric challenge was not valid for this step. Please start a fresh scan.',
+  CHALLENGE_EXPIRED: 'This biometric challenge expired. Please start a fresh scan.',
   INTENT_EXPIRED: 'This payment review expired. Start a new payment to try again.',
   INTENT_STALE: 'These payment details are no longer current. Review the payment again.',
   INTENT_ALREADY_USED: 'This payment was already completed.',
@@ -77,7 +86,7 @@ const DEFAULT_MESSAGES: Record<ErrorCode, string> = {
   STATUS_UNKNOWN: 'We could not confirm the payment status. Check status before retrying.',
   CAMERA_OPTIONAL_FAILURE: 'The optional helper could not run. You can continue without it.',
   SETUP_REQUIRED:
-    'FacePay is running but its Supabase database is missing required migrations. Apply supabase/migrations/20261220_security_hardening_and_collections.sql and supabase/migrations/20261221_mandatory_biometric_payments.sql in the Supabase SQL editor, then reload. No payment was made.',
+    'FacePay is running but its Supabase database is missing required migrations. Apply supabase/migrations/20261220_security_hardening_and_collections.sql, supabase/migrations/20261221_mandatory_biometric_payments.sql, and supabase/migrations/20261222_privacy_gesture_onboarding_and_security.sql in the Supabase SQL editor, then reload. No payment was made.',
   INTERNAL_ERROR: 'Something went wrong on our side. No payment changes were made by this attempt.',
 };
 

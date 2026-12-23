@@ -1,0 +1,27 @@
+# FacePay Phase 5 — Complete repository gap matrix
+
+**Classification:** Verified = directly inspected source/SQL. Implemented = source is present but not executed. Partially implemented = some path exists with material gaps. Missing = no verified implementation. Proposed = required future work.
+
+| Feature | Current status | Existing implementation | Gap | Required change | Dependencies | Priority | Acceptance |
+|---|---|---|---|---|---|---|---|
+| Authentication | Partially implemented | `app/login/page.tsx`; Supabase password sign-in | No verified recovery; role redirect is client-side | Server-protected sessions and recovery | M0, M1 | P0 | Expired/revoked session denied; recovery works |
+| Registration | Partially implemented | `app/register/page.tsx`; `signUp` metadata | No separate consent/contact verification contract; client supplies role metadata | Field validation, truthful steps, trusted role assignment | M1, M3 | P0 | Customer/merchant setup completes or recovers without camera |
+| Customer dashboard | Implemented, not tested | `app/customer/dashboard/page.tsx` | Combines wallet, payment, cameras and history; no focused receipt | Split Home, Pay, Activity and Profile | M2, M4 | P1 | Empty/loading/error/success states work |
+| Merchant dashboard | Implemented, not tested | `app/merchant/dashboard/page.tsx` | Summary/list only; no collection request/status protocol | Add server-backed Collect and reconciliation | M2, M5 | P2 | Merchant sees server-confirmed request states |
+| Admin dashboard | Implemented, not tested | `app/admin/dashboard/page.tsx` | Broad client queries; no audit view; server role gate unverified | Least-data server admin views | M1, M6 | P2 | Non-admin cannot access data or actions |
+| Wallet | Implemented in schema/UI | `wallets`, dashboard totals | Direct semantics and labels imply available balance; no reconciliation test | Keep FPC ledger, label simulation, test invariants | M2 | P0 | Balance equals ledger effect under concurrency |
+| FPC transfer | Partially implemented | `transfer_fpc` in `supabase/reset_and_init.sql` and migration | Client biometric fields; global idempotency lookup; status contract narrow | Intent-bound server authorization and scoped idempotency | M1, M2 | P0 | One debit/credit per successful transfer |
+| Recipient discovery | Partially implemented | FacePay ID input and `match_face_embedding` | 1:N biometric search exposes names/similarity | Prefer permitted ID search; bound/rate-limit demo matching | M1, M4, M7 | P1 | No enumeration or score exposure |
+| Merchant collection | Missing as a verified workflow | Merchant dashboard has totals/list | No create request, expiry, QR or status contract | Add merchant request entity/API/UI | M2, M5 | P2 | Expired/duplicate request cannot complete |
+| QR/request protocol | Missing | No verified QR protocol in inspected app | Payload, authenticity and one-use behavior undefined | Define opaque server request token and expiry | M5 | P2 | Customer sees request identity and amount before confirm |
+| Transaction history | Partial | Customer and merchant recent lists | No search/filter/detail/receipt; status limited | Build Activity and detail routes | M2, M4, M5 | P1 | Detail agrees with ledger and status |
+| Receipts | Missing | Success text only in dashboard | No durable receipt route/reference UX | Add transaction detail and safe retry | M2, M4 | P1 | Stable reference after success, failure and timeout |
+| Face demo | Implemented, unsafe wording | `src/components/FaceScanner.tsx`, enrollment RPC | Blink labeled liveness; face required for payment | Optional consented demo; remove security claims | M3, M4, M7 | P0/P3 | Camera denial never blocks core flow |
+| Gesture demo | Implemented, unsafe coupling | Air-writing and gesture fields in registration/dashboard | Required for payment; client-trusted flag | Optional input only; standard amount entry primary | M1, M4, M7 | P0/P3 | Gesture cannot authorize debit |
+| Notifications | Missing | No verified notification screen/service | Payment/security events not surfaced | Add in-app events only if source exists | M2, M4 | P2 | No false delivery claim |
+| Privacy controls | Missing/partial | Face enrollment and update route exist | No separate consent, revoke/delete or retention UI | Add consent/version/deletion flow | M1, M3, M7 | P0 | Delete outcome and fallback visible |
+| Database/API | Implemented prototype foundation | SQL migrations/reset/RPCs | Missing intents, audit, merchant request, scoped idempotency | Add migrations with RLS and rollback notes | M1, M2 | P0 | RLS and concurrency tests pass |
+| Testing | Missing verified suite | `package.json` exposes lint/build only | No executed unit/integration/security/E2E evidence | Add tests and test identities | M0, M8 | P0 | Release checklist passes |
+| Deployment | Unverified | `.env.example`, Next config present | No verified deployment/session/secret validation | Document environment and run baseline build | M0, M9 | P0 | Build/lint/environment checks recorded |
+
+No prior Phase 5 reports were found in the repository. Where earlier Phase 4 documents and fresh source inspection agree, the current classification is retained. Where runtime behavior was not executed, the status remains unverified.

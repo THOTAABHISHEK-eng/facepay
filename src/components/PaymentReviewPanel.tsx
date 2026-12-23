@@ -3,7 +3,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
+import { EyeOff, Lock, Share2 } from 'lucide-react';
 import { apiDelete, apiGet, apiPost } from '@/lib/client-api';
+import { AnimatedCheckmark } from '@/components/AnimatedPrimitives';
+import { useBalancePrivacy, useToast } from '@/components/AppProviders';
+import { CheckBalanceModal } from '@/components/CheckBalanceModal';
+import CopyButton from '@/components/CopyButton';
+import { preloadHandLandmarker } from '@/lib/biometric-models';
 import { formatFpc, generateUuid, SIMULATION_NOTICE } from '@/lib/fpc';
 import {
   canConfirmIntent,
@@ -14,12 +20,21 @@ import {
   transactionStatusLabel,
 } from '@/lib/payments';
 import type {
+  BiometricChallengeResponse,
   BiometricStepResponse,
   ConfirmIntentResponse,
   CreatedPaymentIntent,
   GetIntentResponse,
+  Profile,
 } from '@/lib/types';
-import { Alert, StatusPill, dangerButtonClass, primaryButtonClass, secondaryButtonClass } from '@/components/ui';
+import {
+  Alert,
+  StatusPill,
+  dangerButtonClass,
+  formatDateTime,
+  primaryButtonClass,
+  secondaryButtonClass,
+} from '@/components/ui';
 
 const FaceScanner = dynamic(() => import('@/components/FaceScanner'), {
   ssr: false,
@@ -76,7 +91,6 @@ type ConfirmedPayment = {
   transactionStatus: string;
   completedAt: string | null;
   senderBalance: number | null;
-  recipientBalance: number | null;
   recipientName: string;
   recipientFacepayId: string;
   recipientRole: string;
@@ -106,6 +120,7 @@ function formatCountdown(totalSeconds: number): string {
 export default function PaymentReviewPanel({
   intent,
   active = true,
+  profile,
   onNewPayment,
   onSettled,
   onViewActivity,
@@ -113,10 +128,16 @@ export default function PaymentReviewPanel({
   intent: CreatedPaymentIntent;
   /** When false (for example the customer switched dashboard tabs), scanners unmount and stop the camera. */
   active?: boolean;
+  /** Used only for the optional balance-privacy self-check launched from this review. */
+  profile?: Profile;
   onNewPayment: () => void;
   onSettled?: () => void;
   onViewActivity?: () => void;
 }) {
+  const { revealed, secondsLeft, hide, reveal } = useBalancePrivacy();
+  const { toast } = useToast();
+  const [balanceModalOpen, setBalanceModalOpen] = useState(false);
+  const [shareSupported, setShareSupported] = useState(false);
   const [phase, setPhase] = useState<Phase>('review');
   const [idempotencyKey] = useState(() => generateUuid());
   const [confirmed, setConfirmed] = useState<ConfirmedPayment | null>(null);
@@ -140,6 +161,10 @@ export default function PaymentReviewPanel({
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
   }, [intent.expires_at]);
+
+  useEffect(() => {
+    setShareSupported(typeof navigator !== 'undefined' && typeof navigator.share === 'function');
+  }, []);
 
   const expired = phase === 'review' && remaining <= 0;
   const busy = phase === 'submitting' || phase === 'cancelling';
@@ -174,13 +199,23 @@ export default function PaymentReviewPanel({
       setError(null);
       setNotice(null);
 
+      // Request a short-lived, intent-bound challenge nonce before verifying.
+      const challengeRes = await apiPost<BiometricChallengeResponse>('/api/biometrics/challenge', {
+        purpose: `verify_${step}`,
+        intent_id: intent.id,
+      });
+      const payload = challengeRes.ok
+        ? { ...body, challenge: challengeRes.data.challenge }
+        : body;
+
       const result = await apiPost<BiometricStepResponse>(
         `/api/payments/intents/${encodeURIComponent(intent.id)}/verify/${step}`,
-        body
+        payload
       );
       setBiometricBusy(false);
 
       if (result.ok) {
+        if (step === 'face') preloadHandLandmarker();
         advanceFrom(step);
         return;
       }
@@ -254,7 +289,6 @@ export default function PaymentReviewPanel({
             transactionStatus: view.transaction_status ?? 'completed',
             completedAt: view.completed_at,
             senderBalance: null,
-            recipientBalance: null,
             recipientName: view.recipient.display_name,
             recipientFacepayId: view.recipient.facepay_id,
             recipientRole: view.recipient.role,
@@ -343,7 +377,6 @@ export default function PaymentReviewPanel({
         transactionStatus: result.data.transaction_status,
         completedAt: result.data.completed_at ?? null,
         senderBalance: typeof result.data.sender_balance === 'number' ? result.data.sender_balance : null,
-        recipientBalance: typeof result.data.recipient_balance === 'number' ? result.data.recipient_balance : null,
         recipientName: intent.recipient.display_name,
         recipientFacepayId: intent.recipient.facepay_id,
         recipientRole: intent.recipient.role,
@@ -459,6 +492,34 @@ export default function PaymentReviewPanel({
   // Completed / cancelled / dead states
   // -------------------------------------------------------------------------
 
+  const shareReceipt = async (payment: ConfirmedPayment) => {
+    const text = [
+      'FacePay simulated receipt',
+      `Amount: ${formatFpc(payment.amount)}`,
+      `Paid to: ${payment.recipientName} (${payment.recipientFacepayId})`,
+      `Transaction ID: ${payment.transactionId}`,
+      `Reference: ${payment.reference}`,
+      payment.completedAt ? `Completed: ${new Date(payment.completedAt).toLocaleString()}` : '',
+      'Simulated FPC — no cash value.',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: 'FacePay receipt', text });
+        return;
+      } catch {
+        // User dismissed the share sheet or it was unavailable; fall through to copy.
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('Receipt details copied.', 'success');
+    } catch {
+      toast('Sharing is not available in this browser. Copy the transaction ID instead.', 'info');
+    }
+  };
+
   if (phase === 'completed' && confirmed) {
     return (
       <section
@@ -466,10 +527,8 @@ export default function PaymentReviewPanel({
         aria-live="polite"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal text-lg font-bold text-white">
-              ✓
-            </span>
+          <div className="flex items-center gap-3.5">
+            <AnimatedCheckmark size={48} />
             <h2 className="text-xl font-bold text-ink">
               {confirmed.replayed || confirmed.fromStatusCheck ? 'Payment already recorded' : 'Payment complete'}
             </h2>
@@ -499,23 +558,44 @@ export default function PaymentReviewPanel({
             </dd>
           </div>
           <div>
+            <dt className="text-xs text-muted">Status</dt>
+            <dd className="mt-0.5 font-semibold text-ink">
+              {transactionStatusLabel(confirmed.transactionStatus)}
+            </dd>
+          </div>
+          {confirmed.completedAt && (
+            <div>
+              <dt className="text-xs text-muted">Completed</dt>
+              <dd className="mt-0.5 text-xs font-medium text-ink">{formatDateTime(confirmed.completedAt)}</dd>
+            </div>
+          )}
+          <div>
             <dt className="text-xs text-muted">Reference</dt>
-            <dd className="mt-0.5 break-all font-mono text-xs text-ink">{confirmed.reference}</dd>
+            <dd className="mt-0.5 flex flex-wrap items-center gap-2 break-all font-mono text-xs text-ink">
+              {confirmed.reference}
+              <CopyButton value={confirmed.reference} label="Copy" copiedLabel="Copied" />
+            </dd>
           </div>
           <div>
             <dt className="text-xs text-muted">Transaction ID</dt>
-            <dd className="mt-0.5 break-all font-mono text-xs text-ink">{confirmed.transactionId}</dd>
+            <dd className="mt-0.5 flex flex-wrap items-center gap-2 break-all font-mono text-xs text-ink">
+              {confirmed.transactionId}
+              <CopyButton value={confirmed.transactionId} label="Copy" copiedLabel="Copied" />
+            </dd>
           </div>
           {confirmed.senderBalance !== null && (
             <div>
               <dt className="text-xs text-muted">Your balance now</dt>
-              <dd className="mt-0.5 font-semibold text-ink">{formatFpc(confirmed.senderBalance)}</dd>
-            </div>
-          )}
-          {confirmed.recipientBalance !== null && (
-            <div>
-              <dt className="text-xs text-muted">Recipient balance now</dt>
-              <dd className="mt-0.5 font-semibold text-ink">{formatFpc(confirmed.recipientBalance)}</dd>
+              <dd className="mt-0.5 font-semibold text-ink">
+                {revealed ? (
+                  formatFpc(confirmed.senderBalance)
+                ) : (
+                  <span className="font-mono tracking-[0.14em]">•••• FPC</span>
+                )}
+              </dd>
+              {revealed && (
+                <dd className="mt-0.5 text-[11px] text-muted">Auto-hides in {secondsLeft}s</dd>
+              )}
             </div>
           )}
           {confirmed.requestStatus === 'completed' && (
@@ -534,6 +614,15 @@ export default function PaymentReviewPanel({
           <button type="button" onClick={onNewPayment} className={primaryButtonClass}>
             Make another payment
           </button>
+          {shareSupported && (
+            <button
+              type="button"
+              onClick={() => void shareReceipt(confirmed)}
+              className={secondaryButtonClass}
+            >
+              <Share2 className="h-4 w-4" /> Share receipt
+            </button>
+          )}
           {onViewActivity && (
             <button type="button" onClick={onViewActivity} className={secondaryButtonClass}>
               View in activity
@@ -624,10 +713,47 @@ export default function PaymentReviewPanel({
             <dd className="mt-1 break-all font-mono text-xs text-ink">{intent.reference}</dd>
             <dd className="mt-1 text-xs text-muted">
               {typeof intent.payer_balance_after_preview === 'number'
-                ? `Balance after payment (preview): ${formatFpc(intent.payer_balance_after_preview)}`
+                ? revealed
+                  ? `Balance after payment (preview): ${formatFpc(intent.payer_balance_after_preview)}`
+                  : 'Balance after payment: •••• FPC (hidden)'
                 : 'Your balance updates only when the server confirms.'}
             </dd>
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-canvas px-4 py-3">
+          <div>
+            <dt className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">Available balance</dt>
+            <dd className="mt-0.5 text-sm font-bold text-ink">
+              {revealed ? (
+                <span>
+                  {typeof intent.payer_balance_after_preview === 'number'
+                    ? formatFpc(intent.payer_balance_after_preview + intent.amount)
+                    : 'Revealed'}{' '}
+                  <span className="text-[11px] font-normal text-muted">· hides in {secondsLeft}s</span>
+                </span>
+              ) : (
+                <span className="font-mono tracking-[0.14em]">•••• FPC</span>
+              )}
+            </dd>
+          </div>
+          {revealed ? (
+            <button
+              type="button"
+              onClick={hide}
+              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-brand/40"
+            >
+              <EyeOff className="h-3.5 w-3.5" /> Hide now
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setBalanceModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-brand/30 bg-soft-blue px-3 py-1.5 text-xs font-bold text-brand-strong transition hover:border-brand/50"
+            >
+              <Lock className="h-3.5 w-3.5" /> Check balance
+            </button>
+          )}
         </div>
 
         {intent.note && (
@@ -818,6 +944,18 @@ export default function PaymentReviewPanel({
           </Link>
         )}
       </div>
+
+      {profile && (
+        <CheckBalanceModal
+          open={balanceModalOpen}
+          faceEnrolled={Boolean(profile.face_enrolled)}
+          palmEnrolled={Boolean(profile.palm_enrolled)}
+          gestureEnrolled={Boolean(profile.gesture_enrolled)}
+          gestureType={profile.gesture_enrolled_type ?? null}
+          onClose={() => setBalanceModalOpen(false)}
+          onReveal={(method) => reveal(method)}
+        />
+      )}
     </section>
   );
 }

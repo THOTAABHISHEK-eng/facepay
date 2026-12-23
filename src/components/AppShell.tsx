@@ -2,7 +2,9 @@
 
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { BrandHeader, HelpIcon, SimulationBadge, secondaryButtonClass } from '@/components/ui';
+import { motion } from 'framer-motion';
+import { BellIcon, BrandHeader, FacePayLogo, HelpIcon, SimulationBadge, secondaryButtonClass } from '@/components/ui';
+import { ThemeToggle } from '@/components/ThemeToggle';
 
 export type ShellRole = 'customer' | 'merchant' | 'admin';
 
@@ -51,6 +53,7 @@ export default function AppShell<T extends string>({
   onSignOut,
   children,
   helpHref = '/help',
+  customerHeader,
 }: {
   role: ShellRole;
   tabs: ReadonlyArray<ShellNavItem<T>>;
@@ -59,7 +62,146 @@ export default function AppShell<T extends string>({
   onSignOut: () => void | Promise<void>;
   children: ReactNode;
   helpHref?: string;
+  /** Customer app top-bar identity and quick navigation. */
+  customerHeader?: {
+    name: string;
+    initials: string;
+    greeting: string;
+    unreadAlerts?: number;
+    onOpenAlerts?: () => void;
+    onOpenProfile?: () => void;
+  };
 }) {
+  // CUSTOMER: True mobile-first Payment App shell (centered column + floating glass bottom dock)
+  if (role === 'customer') {
+    return (
+      <div className="relative flex min-h-screen flex-col bg-canvas">
+        {/* Subtle ambient top halo */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-x-0 top-0 h-72 bg-gradient-to-b from-blue-500/10 via-indigo-500/5 to-transparent"
+        />
+
+        {/* Minimal App Top Bar */}
+        <header className="sticky top-0 z-30 border-b border-line/60 bg-canvas/80 backdrop-blur-xl">
+          <div className="mx-auto flex w-full max-w-2xl items-center justify-between gap-3 px-4 py-2.5">
+            <FacePayLogo href="/customer/dashboard" />
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              {customerHeader && (
+                <div className="mr-1 hidden text-right sm:block">
+                  <p className="text-[10px] font-medium leading-tight text-muted">{customerHeader.greeting}</p>
+                  <p className="max-w-[140px] truncate text-xs font-bold leading-tight text-ink">
+                    {customerHeader.name}
+                  </p>
+                </div>
+              )}
+              {customerHeader?.onOpenAlerts && (
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.92 }}
+                  onClick={customerHeader.onOpenAlerts}
+                  aria-label={
+                    customerHeader.unreadAlerts && customerHeader.unreadAlerts > 0
+                      ? `Alerts, ${customerHeader.unreadAlerts} unread`
+                      : 'Alerts'
+                  }
+                  title="Alerts"
+                  className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl border border-line bg-surface text-muted transition hover:border-brand/40 hover:text-ink"
+                >
+                  <BellIcon className="h-4 w-4" />
+                  {(customerHeader.unreadAlerts ?? 0) > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute right-2 top-2 flex h-2 w-2"
+                    >
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand opacity-60" />
+                      <span className="relative inline-flex h-2 w-2 rounded-full bg-brand" />
+                    </span>
+                  )}
+                </motion.button>
+              )}
+              <ThemeToggle />
+              {customerHeader?.onOpenProfile && (
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.92 }}
+                  onClick={customerHeader.onOpenProfile}
+                  aria-label={`Open profile for ${customerHeader.name}`}
+                  title={customerHeader.name}
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-brand/25 bg-soft-blue text-xs font-extrabold text-brand-strong transition hover:border-brand/45"
+                >
+                  {customerHeader.initials || 'FP'}
+                </motion.button>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Focused App Content Column */}
+        <main
+          id="main-content"
+          className="relative mx-auto w-full max-w-2xl flex-1 px-4 pb-28 pt-5 sm:px-5"
+        >
+          {children}
+        </main>
+
+        {/* Floating Glass Bottom Navigation Dock */}
+        <nav
+          aria-label="Customer app navigation"
+          className="fixed inset-x-0 bottom-3 z-40 mx-auto w-[min(96vw,540px)] px-2"
+        >
+          <div className="flex items-center justify-around rounded-3xl border border-line bg-surface/90 p-1.5 shadow-2xl backdrop-blur-xl">
+            {tabs.map((item) => {
+              const isActive = active === item.id;
+              const isPay = (item.id as string) === 'pay';
+              if (isPay) {
+                return (
+                  <motion.button
+                    key={item.id}
+                    type="button"
+                    whileTap={{ scale: 0.92 }}
+                    onClick={() => onSelect(item.id)}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`brand-gradient -mt-5 flex h-14 w-14 flex-col items-center justify-center rounded-2xl text-white shadow-xl shadow-brand/35 ring-4 transition hover:scale-105 ${
+                      isActive ? 'ring-brand/35' : 'ring-canvas'
+                    }`}
+                  >
+                    {item.icon}
+                    <span className="mt-0.5 text-[10px] font-bold leading-none">Pay</span>
+                  </motion.button>
+                );
+              }
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelect(item.id)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`relative flex min-w-[58px] flex-col items-center gap-0.5 rounded-2xl px-2.5 py-2 text-[10px] font-semibold transition ${
+                    isActive ? 'text-brand-strong' : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="customer-dock-active"
+                      transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+                      className="absolute inset-0 -z-10 rounded-2xl bg-soft-blue"
+                    />
+                  )}
+                  <span aria-hidden="true">{item.icon}</span>
+                  <span className="truncate leading-none">
+                    {item.label === 'Profile & Security' ? 'Profile' : item.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      </div>
+    );
+  }
+
+  // MERCHANT & ADMIN: spacious operational workspace
   const meta = ROLE_META[role];
 
   const navButtons = (mobile: boolean) => (
@@ -144,13 +286,6 @@ export default function AppShell<T extends string>({
               </div>
               <div className={`rounded-2xl border p-4 ${meta.accentBorder} ${meta.accentBg}`}>
                 <p className="text-xs font-semibold text-ink">{meta.note}</p>
-                <p className="mt-1.5 text-[11px] leading-5 text-muted">
-                  Simulated FPC has no cash value. Every payment requires face, palm, and gesture verification in order;
-                  nothing moves until all three checks pass and you confirm.
-                </p>
-                <Link href={helpHref} className="mt-2 inline-block text-xs font-semibold text-brand hover:underline">
-                  Help &amp; support
-                </Link>
               </div>
             </div>
           </aside>

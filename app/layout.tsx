@@ -1,18 +1,47 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import { JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
+import { AppProviders } from '@/components/AppProviders';
+import { ConditionalFooter } from '@/components/ConditionalFooter';
 import { SetupNotice } from '@/components/SetupNotice';
-import { FacePayLogo } from '@/components/ui';
 import './globals.css';
 
+const plusJakarta = Plus_Jakarta_Sans({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700', '800'],
+  variable: '--font-jakarta',
+  display: 'swap',
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-jetbrains',
+  display: 'swap',
+});
+
 export const metadata: Metadata = {
-  title: 'FacePay — simulated FPC payments',
+  title: 'FacePay — Biometric FPC Wallet',
   description:
-    'FacePay is a demonstration payment prototype with simulated FacePay Coins (FPC). Simulated FPC has no cash value; no real money, banks, cards, or UPI are connected.',
+    'FacePay is a demonstration payment prototype with simulated FacePay Coins (FPC) and mandatory three-factor biometric verification (gesture, face, palm).',
 };
+
+const themeInitScript = `
+(function() {
+  try {
+    var t = localStorage.getItem('facepay-theme');
+    document.documentElement.setAttribute('data-theme', t === 'light' ? 'light' : 'dark');
+  } catch (e) {
+    document.documentElement.setAttribute('data-theme', 'dark');
+  }
+})();
+`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" data-theme="dark" suppressHydrationWarning className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
       <body className="flex min-h-screen flex-col bg-canvas text-ink antialiased">
         <a
           href="#main-content"
@@ -20,28 +49,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         >
           Skip to main content
         </a>
-        <SetupNotice />
-        {children}
-        <footer className="mt-auto border-t border-line bg-surface">
-          <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-6 text-xs leading-5 text-muted sm:flex-row sm:items-start sm:justify-between sm:px-6">
-            <div className="max-w-2xl">
-              <p className="font-semibold text-warning">Simulated FPC — no cash value.</p>
-              <p className="mt-1">
-                FacePay is a demonstration prototype. No real money, banks, cards, UPI, or withdrawals are connected. Face
-                and hand features are optional demos and never authorize a payment.
-              </p>
-            </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2">
-              <Link href="/help" className="font-semibold text-ink hover:text-brand hover:underline">
-                Help &amp; support
-              </Link>
-              <Link href="/forgot-password" className="hover:text-ink hover:underline">
-                Account recovery
-              </Link>
-              <FacePayLogo />
-            </div>
-          </div>
-        </footer>
+        <AppProviders>
+          <SetupNotice />
+          {children}
+          <ConditionalFooter />
+        </AppProviders>
       </body>
     </html>
   );

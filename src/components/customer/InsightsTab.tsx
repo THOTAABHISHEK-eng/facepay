@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
 import { apiGet } from '@/lib/client-api';
 import { formatFpc, formatSignedFpc } from '@/lib/fpc';
 import { normalizeTransactionStatus } from '@/lib/payments';
@@ -230,15 +231,19 @@ export default function InsightsTab({ refreshToken = 0 }: { refreshToken?: numbe
                     </div>
                     <div className="space-y-1.5">
                       <div className="h-2 overflow-hidden rounded-full bg-canvas">
-                        <div
+                        <motion.div
+                          initial={{ width: 0 }}
+                          animate={{ width: `${Math.max(bucket.sent > 0 ? 4 : 0, (bucket.sent / insights.maxMonth) * 100)}%` }}
+                          transition={{ duration: 0.65, ease: 'easeOut' }}
                           className="h-full rounded-full bg-brand"
-                          style={{ width: `${Math.max(bucket.sent > 0 ? 4 : 0, (bucket.sent / insights.maxMonth) * 100)}%` }}
                         />
                       </div>
                       <div className="h-2 overflow-hidden rounded-full bg-canvas">
-                        <div
+                        <motion.div
+                          initial={{ width: 0 }}
+                          animate={{ width: `${Math.max(bucket.received > 0 ? 4 : 0, (bucket.received / insights.maxMonth) * 100)}%` }}
+                          transition={{ duration: 0.65, delay: 0.08, ease: 'easeOut' }}
                           className="h-full rounded-full bg-teal"
-                          style={{ width: `${Math.max(bucket.received > 0 ? 4 : 0, (bucket.received / insights.maxMonth) * 100)}%` }}
                         />
                       </div>
                     </div>

@@ -149,6 +149,14 @@ export default function AlertsTab({
   const unread = visibleAlerts.filter((alert) => !readIds.has(alert.id));
   const dismissedCount = allAlerts.length - visibleAlerts.length;
 
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent('facepay:alerts-unread', {
+        detail: { count: items ? unread.length : 0 },
+      })
+    );
+  }, [items, unread.length]);
+
   const markAllRead = () => {
     const next = new Set(readIds);
     for (const alert of visibleAlerts) next.add(alert.id);

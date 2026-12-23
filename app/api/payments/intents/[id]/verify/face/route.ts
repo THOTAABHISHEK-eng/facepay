@@ -28,7 +28,8 @@ export async function POST(request: Request, { params }: { params: { id: string 
   const { data, error } = await auth.supabase.rpc('verify_payment_face', {
     p_intent_id: params.id,
     p_embedding: parsed.value.embedding,
+    p_challenge: parsed.value.challenge,
   });
 
-  return rpcResultResponse(data, error);
+  return rpcResultResponse(data, error, { allowlist: ['step', 'verified', 'next_step', 'expires_at'] });
 }

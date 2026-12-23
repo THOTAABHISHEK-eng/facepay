@@ -1,13 +1,13 @@
 import Link from 'next/link';
+import { LandingBiometricDemo } from '@/components/LandingBiometricDemo';
+import { ThemeToggle } from '@/components/ThemeToggle';
 import {
   ActivityIcon,
   ArrowRightIcon,
   CheckIcon,
   FaceMarkIcon,
   FacePayLogo,
-  LockIcon,
   QrIcon,
-  SendIcon,
   ShieldIcon,
   SimulationBadge,
   StoreIcon,
@@ -37,19 +37,19 @@ const features = [
     tone: 'bg-indigo-50 text-indigo',
   },
   {
-    title: 'Optional face demo',
+    title: 'Three-factor biometric verification',
     description:
-      'Customers may opt in to store a face template so others can find their account. It is a helper only — never identity verification and never payment authorization.',
+      'Every customer enrolls gesture, face, and palm templates. Each payment verifies face, palm, and gesture in order using short-lived, one-time challenges.',
     icon: FaceMarkIcon,
     tone: 'bg-soft-blue text-brand-strong',
   },
 ];
 
 const steps = [
-  { n: '01', title: 'Choose recipient', text: 'Look up a FacePay ID, scan a merchant QR, or open a request link.' },
-  { n: '02', title: 'Review the intent', text: 'The server binds recipient, amount, note, and a short expiry.' },
-  { n: '03', title: 'Confirm once', text: 'One explicit confirmation moves simulated FPC atomically in the ledger.' },
-  { n: '04', title: 'Keep the receipt', text: 'Every payment leaves a participant-scoped receipt in your activity.' },
+  { n: '01', title: 'Complete onboarding', text: 'Enroll gesture, face, and palm once to unlock payments.' },
+  { n: '02', title: 'Choose recipient', text: 'Look up a FacePay ID, scan a merchant QR, or open a request link.' },
+  { n: '03', title: 'Verify & confirm', text: 'Pass face, palm, and gesture checks bound to this payment intent.' },
+  { n: '04', title: 'Keep the receipt', text: 'Atomic ledger settlement with strict sender/recipient balance privacy.' },
 ];
 
 export default function Home() {
@@ -59,6 +59,7 @@ export default function Home() {
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
           <FacePayLogo />
           <nav aria-label="Account" className="flex items-center gap-2 sm:gap-3">
+            <ThemeToggle />
             <Link
               href="/help"
               className="hidden rounded-xl px-3 py-2 text-sm font-semibold text-muted transition hover:text-ink sm:inline-flex"
@@ -113,68 +114,19 @@ export default function Home() {
 
             <ul className="mt-7 flex flex-wrap gap-x-5 gap-y-2 text-xs font-medium text-muted">
               <li className="flex items-center gap-1.5">
-                <CheckIcon className="h-3.5 w-3.5 text-teal" /> No camera required
+                <CheckIcon className="h-3.5 w-3.5 text-teal" /> 3-factor biometric auth
+              </li>
+              <li className="flex items-center gap-1.5">
+                <CheckIcon className="h-3.5 w-3.5 text-teal" /> Private wallet balances
               </li>
               <li className="flex items-center gap-1.5">
                 <CheckIcon className="h-3.5 w-3.5 text-teal" /> Atomic double-entry ledger
               </li>
-              <li className="flex items-center gap-1.5">
-                <CheckIcon className="h-3.5 w-3.5 text-teal" /> Idempotent retries
-              </li>
             </ul>
           </div>
 
-          {/* Illustrative product preview */}
-          <div className="relative">
-            <div className="brand-gradient absolute -inset-4 rounded-[2rem] opacity-10 blur-2xl" aria-hidden="true" />
-            <div className="relative rounded-3xl border border-line bg-surface p-5 card-shadow sm:p-6">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-soft-blue text-brand-strong">
-                    <SendIcon className="h-4 w-4" />
-                  </span>
-                  <div>
-                    <p className="text-sm font-bold text-ink">Review payment</p>
-                    <p className="text-[11px] text-muted">Simulated FPC · no cash value</p>
-                  </div>
-                </div>
-                <span className="rounded-full border border-warning/25 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-warning">
-                  Expires in 4:58
-                </span>
-              </div>
-
-              <div className="mt-5 rounded-2xl border border-line bg-canvas p-4">
-                <p className="text-xs font-medium text-muted">Paying</p>
-                <p className="mt-1 text-base font-bold text-ink">Test Cafe</p>
-                <p className="text-xs text-muted">Merchant · FP-DEMO0001</p>
-                <div className="mt-4 flex items-end justify-between gap-3 border-t border-line pt-4">
-                  <div>
-                    <p className="text-xs font-medium text-muted">Amount</p>
-                    <p className="mt-0.5 text-3xl font-extrabold tracking-tight text-ink">300 FPC</p>
-                  </div>
-                  <span className="rounded-full border border-teal/25 bg-soft-teal px-2.5 py-1 text-xs font-semibold text-teal-strong">
-                    Awaiting confirmation
-                  </span>
-                </div>
-              </div>
-
-              <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
-                <div className="rounded-xl border border-line p-3">
-                  <p className="text-muted">Balance after</p>
-                  <p className="mt-1 text-sm font-bold text-ink">700 FPC</p>
-                </div>
-                <div className="rounded-xl border border-line p-3">
-                  <p className="text-muted">Ledger entries</p>
-                  <p className="mt-1 text-sm font-bold text-ink">1 debit · 1 credit</p>
-                </div>
-              </div>
-
-              <div className="mt-4 flex items-center gap-2 rounded-xl bg-soft-blue px-3 py-2.5 text-xs leading-5 text-info">
-                <LockIcon className="h-4 w-4 shrink-0" />
-                Nothing moves until you confirm on this screen.
-              </div>
-            </div>
-          </div>
+          {/* Live animated 3-factor biometric preview */}
+          <LandingBiometricDemo />
         </div>
       </section>
 
@@ -245,11 +197,11 @@ export default function Home() {
           <div className="max-w-2xl">
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand">Built for clarity</p>
             <h2 className="mt-1 text-2xl font-bold tracking-tight text-ink sm:text-3xl">
-              Calm, honest, and camera-optional
+              Private, verified, and server-authoritative
             </h2>
             <p className="mt-2 text-sm leading-6 text-muted">
-              FacePay keeps the payment path simple and the simulation boundary explicit. Camera features are optional
-              demos you can decline or remove at any time.
+              Senders never see a recipient&apos;s wallet balance. Every payment requires server-checked gesture, face,
+              and palm verification before atomic settlement.
             </p>
           </div>
 

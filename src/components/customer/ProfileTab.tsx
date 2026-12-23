@@ -3,7 +3,9 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import CopyButton from '@/components/CopyButton';
+import BiometricSetupCard from '@/components/BiometricSetupCard';
 import { apiDelete, apiPatch, apiPost } from '@/lib/client-api';
+import { getBiometricSetupStatus } from '@/lib/biometrics';
 import { PAYMENT_FINISH_GESTURES, MAX_NAME_LENGTH, MAX_PHONE_LENGTH, type PaymentFinishGesture } from '@/lib/fpc';
 import { gestureLabel } from '@/lib/payments';
 import type {
@@ -51,10 +53,12 @@ export default function ProfileTab({
   const [biometricNotice, setBiometricNotice] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<'face' | 'palm' | null>(null);
 
-  const consentActive = Boolean(profile.biometric_consent_at && !profile.biometric_consent_revoked_at);
-  const faceEnrolled = Boolean(profile.face_enrolled);
-  const palmEnrolled = Boolean(profile.palm_enrolled);
-  const setupComplete = consentActive && faceEnrolled && palmEnrolled;
+  const bioStatus = getBiometricSetupStatus(profile);
+  const consentActive = bioStatus.consentActive;
+  const gestureEnrolled = bioStatus.gestureEnrolled;
+  const faceEnrolled = bioStatus.faceEnrolled;
+  const palmEnrolled = bioStatus.palmEnrolled;
+  const setupComplete = bioStatus.complete;
 
   const handleSaveProfile = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -237,31 +241,23 @@ export default function ProfileTab({
           </StatusPill>
         </div>
 
+        <BiometricSetupCard profile={profile} compact />
+
         <dl className="grid gap-3 rounded-xl border border-line bg-canvas p-4 text-sm sm:grid-cols-3">
           <div>
-            <dt className="text-xs text-muted">Biometric consent</dt>
+            <dt className="text-xs text-muted">1. Gesture</dt>
             <dd className="mt-0.5 font-semibold text-ink">
-              {consentActive ? 'Active' : 'Not active'}
-              {consentActive && profile.biometric_consent_version ? (
-                <span className="ml-1.5 text-xs font-normal text-muted">
-                  version {profile.biometric_consent_version}
-                </span>
-              ) : null}
+              {gestureEnrolled ? `Enrolled${profile.gesture_enrolled_type ? ` · ${profile.gesture_enrolled_type === 'thumbs_up' ? 'thumbs-up' : 'open palm'}` : ''}` : 'Not enrolled'}
             </dd>
-            {profile.biometric_consent_revoked_at && (
-              <dd className="mt-0.5 text-xs text-muted">
-                Withdrawn {formatDateTime(profile.biometric_consent_revoked_at)}
-              </dd>
-            )}
           </div>
           <div>
-            <dt className="text-xs text-muted">Face template</dt>
+            <dt className="text-xs text-muted">2. Face template</dt>
             <dd className="mt-0.5 font-semibold text-ink">
               {faceEnrolled ? `Enrolled · model v${profile.face_model_version}` : 'Not enrolled'}
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-muted">Palm template</dt>
+            <dt className="text-xs text-muted">3. Palm template</dt>
             <dd className="mt-0.5 font-semibold text-ink">
               {palmEnrolled ? `Enrolled · model v${profile.palm_model_version}` : 'Not enrolled'}
             </dd>

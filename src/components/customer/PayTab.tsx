@@ -4,11 +4,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { EyeOff, Lock } from 'lucide-react';
 import PaymentReviewPanel from '@/components/PaymentReviewPanel';
+import { PaymentKeypad } from '@/components/PaymentKeypad';
+import BiometricSetupCard from '@/components/BiometricSetupCard';
+import { CheckBalanceModal } from '@/components/CheckBalanceModal';
+import { AnimatedNumber } from '@/components/AnimatedPrimitives';
+import { useBalancePrivacy } from '@/components/AppProviders';
 import { apiGet, apiPost } from '@/lib/client-api';
+import { getBiometricSetupStatus } from '@/lib/biometrics';
+import { useCustomerSensitiveFlow } from '@/lib/customer-experience';
 import {
+  MAX_AMOUNT,
   MAX_NOTE_LENGTH,
-  formatFpc,
   normalizeFacePayId,
   parseFpcAmount,
   parseRecognizedAmount,
@@ -27,6 +35,7 @@ import {
   Card,
   PageIntro,
   QrIcon,
+  WalletIcon,
   inputClass,
   labelClass,
   primaryButtonClass,
@@ -67,6 +76,8 @@ export default function PayTab({
   onSettled,
   onViewActivity,
   initialRecipientId = '',
+  initialRecipientNonce = 0,
+  scanRequestToken = 0,
 }: {
   profile: Profile;
   wallet: Wallet | null;
@@ -75,6 +86,8 @@ export default function PayTab({
   onSettled: () => void;
   onViewActivity: () => void;
   initialRecipientId?: string;
+  initialRecipientNonce?: number;
+  scanRequestToken?: number;
 }) {
   const [recipient, setRecipient] = useState<Recipient | null>(null);
   const [lookupId, setLookupId] = useState('');
@@ -90,14 +103,22 @@ export default function PayTab({
   const [airOpen, setAirOpen] = useState(false);
   const [airNotice, setAirNotice] = useState<string | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
-  const autoLookupRef = useRef<string | null>(null);
+  const [balanceModalOpen, setBalanceModalOpen] = useState(false);
+  const autoLookupKeyRef = useRef<string | null>(null);
+  const lastScanRequestRef = useRef(0);
   const router = useRouter();
 
-  const consentActive = Boolean(profile.biometric_consent_at && !profile.biometric_consent_revoked_at);
-  const faceReady = Boolean(profile.face_enrolled);
-  const palmReady = Boolean(profile.palm_enrolled);
-  const setupReady = consentActive && faceReady && palmReady;
+  const { revealed, secondsLeft, hide, reveal } = useBalancePrivacy();
+  const biometricStatus = getBiometricSetupStatus(profile);
+  const setupReady = biometricStatus.complete;
   const balance = wallet?.balance ?? 0;
+
+  // Keep the current workspace mounted if the viewport crosses the breakpoint
+  // while a payment is being created/reviewed or a camera helper is open.
+  useCustomerSensitiveFlow(
+    creating || intent !== null || (active && (qrOpen || airOpen)),
+    'customer-payment'
+  );
 
   const lookupRecipient = useCallback(
     async (raw: string): Promise<Recipient | null> => {
@@ -136,11 +157,30 @@ export default function PayTab({
   useEffect(() => {
     const candidate = normalizeFacePayId(initialRecipientId);
     if (!candidate) return;
-    if (autoLookupRef.current === candidate) return;
-    autoLookupRef.current = candidate;
+    const key = `${candidate}:${initialRecipientNonce}`;
+    if (autoLookupKeyRef.current === key) return;
+    autoLookupKeyRef.current = key;
     setLookupId(candidate);
     void lookupRecipient(candidate);
-  }, [initialRecipientId, lookupRecipient]);
+  }, [initialRecipientId, initialRecipientNonce, lookupRecipient]);
+
+  // Home "Scan QR" asks the Pay tab to open its QR reader once.
+  useEffect(() => {
+    if (!active || !scanRequestToken || scanRequestToken === lastScanRequestRef.current) return;
+    lastScanRequestRef.current = scanRequestToken;
+    setFormError(null);
+    setAirOpen(false);
+    setQrOpen(true);
+  }, [active, scanRequestToken]);
+
+  const applyPreset = useCallback((preset: number) => {
+    setAmount((prev) => {
+      const current = parseInt(prev || '0', 10);
+      const base = Number.isFinite(current) ? current : 0;
+      return String(Math.min(MAX_AMOUNT, base + preset));
+    });
+    setFormError(null);
+  }, []);
 
   const handleQrDetected = useCallback(
     (raw: string) => {
@@ -215,7 +255,7 @@ export default function PayTab({
     setFormError(null);
 
     if (!setupReady) {
-      setFormError('Complete biometric setup — consent, face template, and palm template — before starting a payment.');
+      setFormError('Complete gesture, face, and palm enrollment before starting a payment.');
       return;
     }
     if (!recipient) {
@@ -259,6 +299,7 @@ export default function PayTab({
         key={intent.id}
         intent={intent}
         active={active}
+        profile={profile}
         onNewPayment={resetAfterPayment}
         onSettled={onSettled}
         onViewActivity={onViewActivity}
@@ -277,23 +318,44 @@ export default function PayTab({
         description="Choose a recipient, enter a whole number of simulated FPC, then review the details before anything moves. Every payment requires face, palm, and confirmation-gesture verification on the review screen. Typing the amount manually always works — the air-writing helper is optional."
       />
 
-      {!setupReady && (
-        <Alert tone="warning">
-          <p className="font-semibold">Biometric setup is incomplete</p>
-          <p className="mt-1">
-            Every payment requires recorded consent plus enrolled face and palm templates.{' '}
-            {!consentActive
-              ? 'Biometric consent has not been recorded.'
-              : !faceReady
-                ? 'Your face template is not enrolled.'
-                : 'Your palm template is not enrolled.'}{' '}
-            You can still receive simulated FPC with your FacePay ID.
-          </p>
-          <Link href="/enroll-face" className={`${primaryButtonClass} mt-3`}>
-            Open biometric setup
-          </Link>
-        </Alert>
-      )}
+      <Card className="flex flex-wrap items-center justify-between gap-3 py-4">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted">Available balance</p>
+          {revealed ? (
+            <p className="mt-0.5 text-2xl font-extrabold tracking-tight text-ink">
+              <AnimatedNumber value={balance} suffix="FPC" />
+            </p>
+          ) : (
+            <p className="mt-0.5 font-mono text-2xl font-extrabold tracking-[0.16em] text-ink">•••• FPC</p>
+          )}
+          {!revealed && (
+            <p className="mt-1 text-[11px] leading-5 text-muted">
+              Hidden by default. Reveal requires face, palm, and gesture verification.
+            </p>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {revealed ? (
+            <button
+              type="button"
+              onClick={hide}
+              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-brand/40 hover:bg-soft-blue"
+            >
+              <EyeOff className="h-3.5 w-3.5" /> Hide · {secondsLeft}s
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setBalanceModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-brand/30 bg-soft-blue px-3.5 py-1.5 text-xs font-bold text-brand-strong transition hover:border-brand/50"
+            >
+              <Lock className="h-3.5 w-3.5" /> Check balance
+            </button>
+          )}
+        </div>
+      </Card>
+
+      {!setupReady && <BiometricSetupCard profile={profile} />}
 
       {/* Step 1 — recipient */}
       <Card className="space-y-4">
@@ -384,35 +446,70 @@ export default function PayTab({
             <h3 className="mt-1 text-base font-bold text-ink">Amount and note</h3>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="pay-amount" className={labelClass}>
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-line bg-canvas p-5 text-center">
+              <label htmlFor="pay-amount" className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted">
                 Amount (FPC)
               </label>
-              <input
-                id="pay-amount"
-                value={amount}
-                onChange={(e) => {
-                  setAmount(e.target.value);
-                  setFormError(null);
-                }}
-                inputMode="numeric"
-                pattern="[0-9]*"
-                autoComplete="off"
-                placeholder="0"
-                maxLength={10}
-                aria-describedby="pay-amount-hint"
-                className={inputClass}
-              />
-              <p id="pay-amount-hint" className="mt-1.5 text-xs text-muted">
-                Whole number, 1 FPC or more. Available: {formatFpc(balance)} (simulated).
-              </p>
-              {exceedsBalance && (
-                <p className="mt-1.5 text-xs font-medium text-warning">
-                  That is more than your available balance — the server will decline it.
+              <div className="mt-2 flex items-baseline justify-center gap-2">
+                <input
+                  id="pay-amount"
+                  value={amount}
+                  onChange={(e) => {
+                    setAmount(e.target.value.replace(/[^0-9]/g, ''));
+                    setFormError(null);
+                  }}
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  autoComplete="off"
+                  placeholder="0"
+                  maxLength={9}
+                  aria-describedby="pay-amount-hint"
+                  className="w-44 bg-transparent text-center font-mono text-5xl font-extrabold tracking-tight text-ink outline-none placeholder:text-muted/35"
+                />
+                <span className="text-sm font-bold text-muted">FPC</span>
+              </div>
+
+              {parsedPreview?.ok === true && revealed && (
+                <div className="mx-auto mt-3 max-w-xs">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        exceedsBalance
+                          ? 'bg-error'
+                          : parsedPreview.value / Math.max(1, balance) > 0.75
+                            ? 'bg-warning'
+                            : 'bg-teal'
+                      }`}
+                      style={{
+                        width: `${Math.min(100, Math.round((parsedPreview.value / Math.max(1, balance)) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                  <p id="pay-amount-hint" className={`mt-1.5 text-[11px] font-medium ${exceedsBalance ? 'text-error' : 'text-muted'}`}>
+                    {exceedsBalance ? 'Exceeds available balance.' : 'Within your wallet balance.'}
+                  </p>
+                </div>
+              )}
+              {(!parsedPreview?.ok || !revealed) && (
+                <p id="pay-amount-hint" className="mt-2 text-[11px] text-muted">
+                  {parsedPreview?.ok === true
+                    ? 'Balance hidden — reveal it to compare before review.'
+                    : 'Whole FPC only. Choose a recipient, then enter the amount.'}
                 </p>
               )}
             </div>
+
+            <PaymentKeypad
+              value={amount}
+              onChange={(next) => {
+                setAmount(next);
+                setFormError(null);
+              }}
+              disabled={creating}
+              presets={[50, 100, 250, 500]}
+              onPreset={applyPreset}
+            />
 
             <div>
               <label htmlFor="pay-note" className={labelClass}>
@@ -429,7 +526,7 @@ export default function PayTab({
                 className={inputClass}
               />
               <p id="pay-note-hint" className="mt-1.5 text-xs text-muted">
-                Visible to both sides on the receipt. {note.length}/{MAX_NOTE_LENGTH}
+                {note.length}/{MAX_NOTE_LENGTH}
               </p>
             </div>
           </div>
@@ -484,6 +581,16 @@ export default function PayTab({
           </div>
         </form>
       </Card>
+
+      <CheckBalanceModal
+        open={balanceModalOpen}
+        faceEnrolled={Boolean(profile.face_enrolled)}
+        palmEnrolled={Boolean(profile.palm_enrolled)}
+        gestureEnrolled={Boolean(profile.gesture_enrolled)}
+        gestureType={profile.gesture_enrolled_type ?? null}
+        onClose={() => setBalanceModalOpen(false)}
+        onReveal={(method) => reveal(method)}
+      />
     </div>
   );
 }

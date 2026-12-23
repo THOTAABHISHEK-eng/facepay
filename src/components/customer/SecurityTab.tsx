@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import CopyButton from '@/components/CopyButton';
+import { getBiometricSetupStatus } from '@/lib/biometrics';
 import { STARTING_BALANCE, formatFpc } from '@/lib/fpc';
 import type { MeResponse } from '@/lib/types';
 import {
@@ -32,10 +33,12 @@ export default function SecurityTab({
   signOut: () => Promise<void>;
 }) {
   const { profile } = me;
-  const consentActive = Boolean(profile.biometric_consent_at && !profile.biometric_consent_revoked_at);
-  const faceEnrolled = Boolean(profile.face_enrolled);
-  const palmEnrolled = Boolean(profile.palm_enrolled);
-  const setupComplete = consentActive && faceEnrolled && palmEnrolled;
+  const bioStatus = getBiometricSetupStatus(profile);
+  const consentActive = bioStatus.consentActive;
+  const gestureEnrolled = bioStatus.gestureEnrolled;
+  const faceEnrolled = bioStatus.faceEnrolled;
+  const palmEnrolled = bioStatus.palmEnrolled;
+  const setupComplete = bioStatus.complete;
 
   return (
     <div className="space-y-5">
@@ -98,6 +101,14 @@ export default function SecurityTab({
               <dd>
                 <StatusPill tone={consentActive ? 'info' : 'neutral'}>
                   {consentActive ? 'Active' : 'Not active'}
+                </StatusPill>
+              </dd>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <dt className="text-muted">Gesture verification</dt>
+              <dd>
+                <StatusPill tone={gestureEnrolled ? 'success' : 'neutral'}>
+                  {gestureEnrolled ? 'Enrolled' : 'Not enrolled'}
                 </StatusPill>
               </dd>
             </div>

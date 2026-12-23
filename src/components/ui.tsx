@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import type { StatusTone } from '@/lib/payments';
+import { ThemeToggle } from '@/components/ThemeToggle';
 
 export const inputClass =
   'w-full rounded-xl border border-line bg-surface px-4 py-3 text-sm text-ink placeholder:text-muted/60 outline-none transition focus:border-brand focus:ring-4 focus:ring-brand/10 disabled:cursor-not-allowed disabled:bg-canvas disabled:opacity-60';
@@ -218,8 +219,8 @@ function rolePillClass(roleLabel?: string): string {
 
 export function BrandHeader({ roleLabel, right }: { roleLabel?: string; right?: ReactNode }) {
   return (
-    <header className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur">
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+    <header className="sticky top-0 z-30 border-b border-line bg-surface/85 backdrop-blur-xl">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
         <div className="flex items-center gap-3">
           <FacePayLogo />
           {roleLabel && (
@@ -228,7 +229,10 @@ export function BrandHeader({ roleLabel, right }: { roleLabel?: string; right?: 
             </span>
           )}
         </div>
-        {right && <div className="flex flex-wrap items-center gap-2">{right}</div>}
+        <div className="flex flex-wrap items-center gap-2">
+          <ThemeToggle />
+          {right}
+        </div>
       </div>
     </header>
   );

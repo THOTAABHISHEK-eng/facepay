@@ -18,6 +18,10 @@ export type Profile = {
   face_model_version: number;
   palm_enrolled: boolean;
   palm_model_version: number;
+  gesture_enrolled?: boolean;
+  gesture_model_version?: number;
+  gesture_enrolled_type?: 'thumbs_up' | 'open_palm' | null;
+  gesture_enrolled_at?: string | null;
   payment_finish_gesture: PaymentFinishGesture;
   biometric_consent_at: string | null;
   biometric_consent_version: string | null;
@@ -118,7 +122,6 @@ export type ConfirmIntentResponse = {
   amount: number;
   transaction_status: string;
   sender_balance?: number;
-  recipient_balance?: number;
   sender_facepay_id?: string;
   recipient_facepay_id?: string;
   recipient_name?: string;
@@ -256,6 +259,20 @@ export type EnrollPalmResponse = {
 export type DeletePalmResponse = {
   deleted_palms: number;
   message?: string;
+};
+
+export type EnrollGestureResponse = {
+  gesture_enrolled: boolean;
+  gesture_type: 'thumbs_up' | 'open_palm';
+  model_version: number;
+  enrolled_at: string;
+};
+
+export type BiometricChallengeResponse = {
+  purpose: string;
+  challenge: string;
+  liveness_cue: string;
+  expires_at: string;
 };
 
 export type BiometricStepResponse = {

@@ -95,15 +95,36 @@ export function queryFailureResponse(error: unknown, label: string): NextRespons
 
 export type RpcSuccessStatus = 200 | 201;
 
+export const CONFIRM_INTENT_ALLOWED_KEYS = [
+  'replayed',
+  'message',
+  'transaction_id',
+  'reference',
+  'amount',
+  'transaction_status',
+  'sender_balance',
+  'sender_facepay_id',
+  'recipient_facepay_id',
+  'recipient_name',
+  'recipient_role',
+  'recipient_merchant_id',
+  'completed_at',
+  'intent_id',
+  'intent_status',
+  'request_id',
+  'request_status',
+] as const;
+
 /**
  * Convert a Supabase RPC result (our SQL functions return {status, code, ...})
  * into a consistent JSON API response. Unknown codes are collapsed to
  * INTERNAL_ERROR so database details never leak to clients.
+ * When `allowlist` is provided, only those keys are forwarded on success.
  */
 export function rpcResultResponse(
   data: unknown,
   error: unknown,
-  options: { successStatus?: RpcSuccessStatus } = {}
+  options: { successStatus?: RpcSuccessStatus; allowlist?: readonly string[] } = {}
 ): NextResponse {
   if (error) return rpcTransportErrorResponse(error);
   if (!isRecord(data)) return jsonError('INTERNAL_ERROR');
@@ -129,8 +150,18 @@ export function rpcResultResponse(
     });
   }
 
-  const payload: Record<string, unknown> = { ...data };
-  delete payload.status;
+  let payload: Record<string, unknown>;
+  if (options.allowlist) {
+    payload = {};
+    for (const key of options.allowlist) {
+      if (Object.prototype.hasOwnProperty.call(data, key) && data[key] !== undefined) {
+        payload[key] = data[key];
+      }
+    }
+  } else {
+    payload = { ...data };
+    delete payload.status;
+  }
   return jsonOk(payload, options.successStatus ?? 200);
 }
 

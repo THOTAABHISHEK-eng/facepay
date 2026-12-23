@@ -1,5 +1,5 @@
 import { authorize } from '@/lib/server-auth';
-import { enforceRateLimit, jsonError, readJsonBody, rpcResultResponse } from '@/lib/api';
+import { CONFIRM_INTENT_ALLOWED_KEYS, enforceRateLimit, jsonError, readJsonBody, rpcResultResponse } from '@/lib/api';
 import { isUuid } from '@/lib/fpc';
 import { parseConfirmIntentPayload } from '@/lib/validation';
 
@@ -33,5 +33,5 @@ export async function POST(request: Request, { params }: { params: { id: string 
     p_idempotency_key: parsed.value.idempotency_key,
   });
 
-  return rpcResultResponse(data, error);
+  return rpcResultResponse(data, error, { allowlist: CONFIRM_INTENT_ALLOWED_KEYS });
 }

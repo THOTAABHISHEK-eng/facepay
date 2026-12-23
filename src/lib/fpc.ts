@@ -7,6 +7,7 @@ export const SIMULATION_NOTICE = 'Simulated FPC — no cash value';
 export const SETUP_MIGRATION_FILES = [
   'supabase/migrations/20261220_security_hardening_and_collections.sql',
   'supabase/migrations/20261221_mandatory_biometric_payments.sql',
+  'supabase/migrations/20261222_privacy_gesture_onboarding_and_security.sql',
 ] as const;
 export const SETUP_MIGRATION_FILE = SETUP_MIGRATION_FILES[SETUP_MIGRATION_FILES.length - 1];
 export const STARTING_BALANCE = 1000;

@@ -33,6 +33,7 @@ test('fpc constants describe a simulated demo currency', () => {
   assert.deepEqual([...SETUP_MIGRATION_FILES], [
     'supabase/migrations/20261220_security_hardening_and_collections.sql',
     'supabase/migrations/20261221_mandatory_biometric_payments.sql',
+    'supabase/migrations/20261222_privacy_gesture_onboarding_and_security.sql',
   ]);
 });
 

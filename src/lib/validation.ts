@@ -63,14 +63,88 @@ export function isValidHandLandmarks(value: unknown): value is number[] {
   );
 }
 
-export function parseHandLandmarksPayload(body: unknown): ValidationResult<{ landmarks: number[] }> {
+export function parseHandLandmarksPayload(body: unknown): ValidationResult<{ landmarks: number[]; challenge: string | null }> {
   if (!isPlainObject(body)) return fail('INVALID_REQUEST', 'Request body must be a JSON object.');
-  const extra = unexpectedKey(body, ['landmarks']);
+  const extra = unexpectedKey(body, ['landmarks', 'challenge']);
   if (extra) return invalidKey(extra);
   if (!isValidHandLandmarks(body.landmarks)) {
     return fail('INVALID_REQUEST', '21 hand landmarks (42 numeric coordinates) are required.');
   }
-  return { ok: true, value: { landmarks: body.landmarks.slice() } };
+  let challenge: string | null = null;
+  if (body.challenge !== undefined && body.challenge !== null) {
+    if (typeof body.challenge !== 'string' || !/^[0-9a-f]{32}$/.test(body.challenge)) {
+      return fail('INVALID_REQUEST', 'A valid challenge token is required.');
+    }
+    challenge = body.challenge;
+  }
+  return { ok: true, value: { landmarks: body.landmarks.slice(), challenge } };
+}
+
+export function parseEnrollGesturePayload(body: unknown): ValidationResult<{
+  landmarks: number[];
+  challenge: string | null;
+  model_version: number;
+}> {
+  if (!isPlainObject(body)) return fail('INVALID_REQUEST', 'Request body must be a JSON object.');
+  const extra = unexpectedKey(body, ['landmarks', 'challenge', 'model_version']);
+  if (extra) return invalidKey(extra);
+  if (!isValidHandLandmarks(body.landmarks)) {
+    return fail('INVALID_REQUEST', '21 hand landmarks (42 numeric coordinates) are required.');
+  }
+  let challenge: string | null = null;
+  if (body.challenge !== undefined && body.challenge !== null) {
+    if (typeof body.challenge !== 'string' || !/^[0-9a-f]{32}$/.test(body.challenge)) {
+      return fail('INVALID_REQUEST', 'A valid challenge token is required.');
+    }
+    challenge = body.challenge;
+  }
+  let modelVersion = 1;
+  if (body.model_version !== undefined) {
+    if (
+      typeof body.model_version !== 'number' ||
+      !Number.isInteger(body.model_version) ||
+      body.model_version < 1 ||
+      body.model_version > 10
+    ) {
+      return fail('INVALID_REQUEST', 'Model version must be a whole number between 1 and 10.');
+    }
+    modelVersion = body.model_version;
+  }
+  return { ok: true, value: { landmarks: body.landmarks.slice(), challenge, model_version: modelVersion } };
+}
+
+const CHALLENGE_PURPOSES = [
+  'enroll_gesture',
+  'enroll_face',
+  'enroll_palm',
+  'verify_face',
+  'verify_palm',
+  'verify_gesture',
+] as const;
+
+export type BiometricChallengePurpose = (typeof CHALLENGE_PURPOSES)[number];
+
+export function parseIssueChallengePayload(body: unknown): ValidationResult<{
+  purpose: BiometricChallengePurpose;
+  intent_id: string | null;
+}> {
+  if (!isPlainObject(body)) return fail('INVALID_REQUEST', 'Request body must be a JSON object.');
+  const extra = unexpectedKey(body, ['purpose', 'intent_id']);
+  if (extra) return invalidKey(extra);
+  if (typeof body.purpose !== 'string' || !(CHALLENGE_PURPOSES as readonly string[]).includes(body.purpose)) {
+    return fail('INVALID_REQUEST', 'A valid biometric challenge purpose is required.');
+  }
+  let intentId: string | null = null;
+  if (body.intent_id !== undefined && body.intent_id !== null) {
+    if (
+      typeof body.intent_id !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.intent_id)
+    ) {
+      return fail('INVALID_REQUEST', 'A valid payment intent ID is required.');
+    }
+    intentId = body.intent_id;
+  }
+  return { ok: true, value: { purpose: body.purpose as BiometricChallengePurpose, intent_id: intentId } };
 }
 
 export function parseEnrollPalmPayload(body: unknown): ValidationResult<{
@@ -171,8 +245,21 @@ export function parseEnrollPayload(body: unknown): ValidationResult<{
   };
 }
 
-export function parseVerifyPayload(body: unknown): ValidationResult<{ embedding: number[] }> {
-  return parseMatchFacePayload(body);
+export function parseVerifyPayload(body: unknown): ValidationResult<{ embedding: number[]; challenge: string | null }> {
+  if (!isPlainObject(body)) return fail('INVALID_REQUEST', 'Request body must be a JSON object.');
+  const extra = unexpectedKey(body, ['embedding', 'challenge']);
+  if (extra) return invalidKey(extra);
+  if (!isValidEmbedding(body.embedding)) {
+    return fail('INVALID_REQUEST', 'A 128-dimension numeric face embedding is required.');
+  }
+  let challenge: string | null = null;
+  if (body.challenge !== undefined && body.challenge !== null) {
+    if (typeof body.challenge !== 'string' || !/^[0-9a-f]{32}$/.test(body.challenge)) {
+      return fail('INVALID_REQUEST', 'A valid challenge token is required.');
+    }
+    challenge = body.challenge;
+  }
+  return { ok: true, value: { embedding: body.embedding.slice(), challenge } };
 }
 
 export function parseConsentPayload(body: unknown): ValidationResult<{ version: string }> {

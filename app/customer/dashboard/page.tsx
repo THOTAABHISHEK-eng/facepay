@@ -1,358 +1,232 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
+import { QrCode, ScanFace, ScanLine, Send, ShieldCheck } from 'lucide-react';
 import AppShell from '@/components/AppShell';
+import BiometricSetupCard from '@/components/BiometricSetupCard';
+import CustomerExperienceGate from '@/components/CustomerExperienceGate';
+import { SkeletonDashboard, SlidingTabs, WalletCard3D } from '@/components/AnimatedPrimitives';
+import { useToast } from '@/components/AppProviders';
+import { getBiometricSetupStatus } from '@/lib/biometrics';
 import { useMe } from '@/lib/use-me';
-import { STARTING_BALANCE, formatFpc } from '@/lib/fpc';
-import type { MeResponse, Wallet } from '@/lib/types';
+import type { MeResponse } from '@/lib/types';
 import PayTab from '@/components/customer/PayTab';
 import ReceiveTab from '@/components/customer/ReceiveTab';
+import RecentContacts from '@/components/customer/RecentContacts';
 import ProfileTab from '@/components/customer/ProfileTab';
 import InsightsTab from '@/components/customer/InsightsTab';
 import AlertsTab from '@/components/customer/AlertsTab';
 import SecurityTab from '@/components/customer/SecurityTab';
 import HelpTab from '@/components/customer/HelpTab';
 import TransactionList from '@/components/TransactionList';
-import CopyButton from '@/components/CopyButton';
 import {
   ActivityIcon,
   Alert,
-  ArrowRightIcon,
-  BellIcon,
   BrandHeader,
   Card,
-  ChartIcon,
-  FaceMarkIcon,
-  HelpIcon,
   HomeIcon,
-  LockIcon,
   PageIntro,
-  QrIcon,
-  SectionTitle,
-  SendIcon,
-  SimulationBadge,
-  StatCard,
-  UserIcon,
-  WalletIcon,
-  formatDateTime,
   primaryButtonClass,
   secondaryButtonClass,
 } from '@/components/ui';
 
-type TabId =
-  | 'home'
-  | 'wallet'
-  | 'pay'
-  | 'receive'
-  | 'activity'
-  | 'insights'
-  | 'alerts'
-  | 'profile'
-  | 'security'
-  | 'help';
+type TabId = 'home' | 'pay' | 'activity' | 'profile' | 'help';
+type PaySubView = 'send' | 'receive';
+type ActivitySubView = 'history' | 'insights';
+type ProfileSubView = 'profile' | 'security' | 'alerts';
 
 const TABS: ReadonlyArray<{ id: TabId; label: string; icon: React.ReactNode }> = [
   { id: 'home', label: 'Home', icon: <HomeIcon className="h-4 w-4" /> },
-  { id: 'wallet', label: 'Wallet', icon: <WalletIcon className="h-4 w-4" /> },
-  { id: 'pay', label: 'Pay', icon: <SendIcon className="h-4 w-4" /> },
-  { id: 'receive', label: 'Receive', icon: <QrIcon className="h-4 w-4" /> },
+  { id: 'pay', label: 'Pay', icon: <Send className="h-4 w-4" /> },
   { id: 'activity', label: 'Activity', icon: <ActivityIcon className="h-4 w-4" /> },
-  { id: 'insights', label: 'Insights', icon: <ChartIcon className="h-4 w-4" /> },
-  { id: 'alerts', label: 'Alerts', icon: <BellIcon className="h-4 w-4" /> },
-  { id: 'profile', label: 'Profile', icon: <UserIcon className="h-4 w-4" /> },
-  { id: 'security', label: 'Security', icon: <LockIcon className="h-4 w-4" /> },
-  { id: 'help', label: 'Help', icon: <HelpIcon className="h-4 w-4" /> },
+  { id: 'profile', label: 'Profile', icon: <ShieldCheck className="h-4 w-4" /> },
 ];
+
+function initialsOf(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean).slice(0, 2);
+  if (parts.length === 0) return 'FP';
+  return parts.map((part) => part[0]?.toUpperCase() ?? '').join('');
+}
+
+function greetingForNow(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}
 
 function HomeTab({
   me,
   onNavigate,
+  onOpenReceive,
+  onOpenScan,
+  onPickRecipient,
   refreshToken,
 }: {
   me: MeResponse;
   onNavigate: (tab: TabId) => void;
+  onOpenReceive: () => void;
+  onOpenScan: () => void;
+  onPickRecipient: (facepayId: string) => void;
   refreshToken: number;
 }) {
   const { profile, wallet } = me;
-  const consentActive = Boolean(profile.biometric_consent_at && !profile.biometric_consent_revoked_at);
-  const faceEnrolled = Boolean(profile.face_enrolled);
-  const palmEnrolled = Boolean(profile.palm_enrolled);
-  const setupComplete = consentActive && faceEnrolled && palmEnrolled;
+  const bio = getBiometricSetupStatus(profile);
+
+  const quickActions = [
+    { label: 'Scan QR', icon: ScanLine, tone: 'bg-soft-blue text-brand-strong', onClick: onOpenScan },
+    { label: 'Send', icon: Send, tone: 'bg-soft-teal text-teal-strong', onClick: () => onNavigate('pay') },
+    { label: 'Receive', icon: QrCode, tone: 'bg-indigo-50 text-indigo', onClick: onOpenReceive },
+  ];
 
   return (
-    <div className="space-y-6">
-      <PageIntro
-        eyebrow="Customer home"
-        title={`Hi, ${profile.full_name}`}
-        description="Your simulated FPC wallet and payment shortcuts. No real money is involved."
+    <motion.div
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.25, ease: 'easeOut' }}
+      className="space-y-5"
+    >
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <p className="text-xs text-muted">Welcome back</p>
+          <h1 className="text-xl font-extrabold tracking-tight text-ink sm:text-2xl">{profile.full_name}</h1>
+        </div>
+        {bio.complete && (
+          <Link
+            href="/enroll-face"
+            className="inline-flex items-center gap-1.5 rounded-full border border-teal/30 bg-soft-teal px-3 py-1.5 text-[11px] font-semibold text-teal-strong transition hover:opacity-90"
+          >
+            <ShieldCheck className="h-3.5 w-3.5" /> 3/3 Verified
+          </Link>
+        )}
+      </div>
+
+      <WalletCard3D
+        name={profile.full_name}
+        balance={wallet?.balance ?? 0}
+        totalEarned={wallet?.total_earned ?? 0}
+        totalSpent={wallet?.total_spent ?? 0}
+        facepayId={profile.facepay_id}
+        faceEnrolled={Boolean(profile.face_enrolled)}
+        palmEnrolled={Boolean(profile.palm_enrolled)}
+        gestureEnrolled={Boolean(profile.gesture_enrolled)}
+        gestureType={profile.gesture_enrolled_type ?? null}
       />
 
-      <div className="grid gap-5 md:grid-cols-2">
-        <Card className="flex flex-col justify-between gap-4 border-brand/20">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">Demo balance</p>
-            <p className="mt-2 text-4xl font-extrabold tracking-tight text-ink tabular-nums">
-              {formatFpc(wallet?.balance ?? 0)}
-            </p>
-            <p className="mt-1 text-xs text-muted">Simulated FPC — no cash value</p>
-          </div>
-          <div className="flex flex-wrap gap-3">
-            <button type="button" onClick={() => onNavigate('pay')} className={primaryButtonClass}>
-              <SendIcon className="h-4 w-4" />
-              Pay someone
-            </button>
-            <button type="button" onClick={() => onNavigate('receive')} className={secondaryButtonClass}>
-              <QrIcon className="h-4 w-4" />
-              Receive / QR
-            </button>
-          </div>
-        </Card>
-
-        <Card className="flex flex-col justify-between gap-4 border-teal/20">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-strong">Your FacePay ID</p>
-            <p className="mt-2 break-all font-mono text-2xl font-bold text-ink">
-              {profile.facepay_id ?? 'Unavailable'}
-            </p>
-            <p className="mt-1 text-xs leading-5 text-muted">
-              Share this ID so another customer or merchant can look you up and pay you. It is safe to share.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-3">
-            {profile.facepay_id && <CopyButton value={profile.facepay_id} label="Copy FacePay ID" />}
-            <button type="button" onClick={() => onNavigate('activity')} className={secondaryButtonClass}>
-              View activity
-            </button>
-          </div>
-        </Card>
+      {/* PhonePe / GPay Circular Quick Actions */}
+      <div className="grid grid-cols-4 gap-2 py-1">
+        {quickActions.map((action) => {
+          const Icon = action.icon;
+          return (
+            <motion.button
+              key={action.label}
+              type="button"
+              whileTap={{ scale: 0.92 }}
+              onClick={action.onClick}
+              className="flex flex-col items-center gap-2 rounded-2xl py-2 transition hover:bg-surface/70"
+            >
+              <span className={`flex h-12 w-12 items-center justify-center rounded-2xl border border-line ${action.tone}`}>
+                <Icon className="h-5 w-5" />
+              </span>
+              <span className="text-[11px] font-semibold text-ink">{action.label}</span>
+            </motion.button>
+          );
+        })}
+        <Link
+          href="/enroll-face"
+          className="flex flex-col items-center gap-2 rounded-2xl py-2 transition hover:bg-surface/70"
+        >
+          <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-line bg-soft-teal text-teal-strong">
+            <ScanFace className="h-5 w-5" />
+          </span>
+          <span className="text-[11px] font-semibold text-ink">Biometrics</span>
+        </Link>
       </div>
 
-      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-        <button
-          type="button"
-          onClick={() => onNavigate('pay')}
-          className="group rounded-2xl border border-line bg-surface p-5 text-left card-shadow transition hover:border-brand/35 hover:bg-soft-blue/40"
-        >
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-soft-blue text-brand-strong">
-            <SendIcon className="h-5 w-5" />
-          </span>
-          <span className="mt-3 flex items-center justify-between gap-2 text-sm font-bold text-ink">
-            Send FPC
-            <ArrowRightIcon className="h-4 w-4 text-muted transition group-hover:translate-x-0.5 group-hover:text-brand" />
-          </span>
-          <span className="mt-1 block text-xs leading-5 text-muted">Pay by FacePay ID, scan a QR, or open a merchant request link.</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onNavigate('receive')}
-          className="group rounded-2xl border border-line bg-surface p-5 text-left card-shadow transition hover:border-teal/35 hover:bg-soft-teal/50"
-        >
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-soft-teal text-teal-strong">
-            <QrIcon className="h-5 w-5" />
-          </span>
-          <span className="mt-3 flex items-center justify-between gap-2 text-sm font-bold text-ink">
-            Receive / QR
-            <ArrowRightIcon className="h-4 w-4 text-muted transition group-hover:translate-x-0.5 group-hover:text-teal" />
-          </span>
-          <span className="mt-1 block text-xs leading-5 text-muted">Share your ID, link, or downloadable QR code.</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onNavigate('insights')}
-          className="group rounded-2xl border border-line bg-surface p-5 text-left card-shadow transition hover:border-indigo/35 hover:bg-indigo-50/60"
-        >
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo">
-            <ChartIcon className="h-5 w-5" />
-          </span>
-          <span className="mt-3 flex items-center justify-between gap-2 text-sm font-bold text-ink">
-            Spending insights
-            <ArrowRightIcon className="h-4 w-4 text-muted transition group-hover:translate-x-0.5 group-hover:text-indigo" />
-          </span>
-          <span className="mt-1 block text-xs leading-5 text-muted">Private monthly summaries from your own activity.</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onNavigate('alerts')}
-          className="group rounded-2xl border border-line bg-surface p-5 text-left card-shadow transition hover:border-brand/35 hover:bg-soft-blue/40"
-        >
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-soft-blue text-brand-strong">
-            <BellIcon className="h-5 w-5" />
-          </span>
-          <span className="mt-3 flex items-center justify-between gap-2 text-sm font-bold text-ink">
-            Notifications
-            <ArrowRightIcon className="h-4 w-4 text-muted transition group-hover:translate-x-0.5 group-hover:text-brand" />
-          </span>
-          <span className="mt-1 block text-xs leading-5 text-muted">In-app payment and account alerts.</span>
-        </button>
-      </div>
+      {!bio.complete && <BiometricSetupCard profile={profile} />}
 
-      <div className="grid gap-5 sm:grid-cols-2">
-        <StatCard
-          label="Total received"
-          value={formatFpc(wallet?.total_earned ?? 0)}
-          hint="Credits recorded in this demo, including the starting balance."
-          tone="teal"
-        />
-        <StatCard
-          label="Total sent"
-          value={formatFpc(wallet?.total_spent ?? 0)}
-          hint="Debits recorded from completed payments."
-          tone="brand"
-        />
-      </div>
+      <RecentContacts refreshToken={refreshToken} onPick={onPickRecipient} />
 
       <Card>
         <TransactionList
           refreshToken={refreshToken}
           limit={5}
           compact
-          emptyMessage="No payments yet. Your latest simulated FPC activity will appear here."
+          emptyMessage="No payments yet. Tap Pay below to send FPC."
           onViewAll={() => onNavigate('activity')}
         />
       </Card>
-
-      <Card>
-        <SectionTitle title="How a payment works" description="Four steps, one clear record." />
-        <ol className="mt-4 grid gap-3 text-sm leading-6 text-muted sm:grid-cols-2">
-          <li className="rounded-xl border border-line bg-canvas p-4">
-            <span className="block font-semibold text-ink">1. Choose a recipient</span>
-            Pick a FacePay ID, or pay a merchant&apos;s request link / QR code.
-          </li>
-          <li className="rounded-xl border border-line bg-canvas p-4">
-            <span className="block font-semibold text-ink">2. Review the intent</span>
-            Enter a whole number of FPC and check the recipient, amount, and note. Nothing has moved yet.
-          </li>
-          <li className="rounded-xl border border-line bg-canvas p-4">
-            <span className="block font-semibold text-ink">3. Verify face, palm &amp; gesture</span>
-            Match your face, show an open palm, then give a deliberate thumbs-up or open palm. The server checks each
-            step in order and records short-lived one-time proofs.
-          </li>
-          <li className="rounded-xl border border-line bg-canvas p-4">
-            <span className="block font-semibold text-ink">4. Confirm once &amp; keep the receipt</span>
-            The server consumes all three proofs and moves FPC atomically. If your connection drops, a status check and
-            safe retry reuse the same request key.
-          </li>
-        </ol>
-      </Card>
-
-      <Card>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-soft-blue text-brand-strong">
-              <FaceMarkIcon className="h-5 w-5" />
-            </span>
-            <div>
-              <h2 className="text-base font-bold text-ink">Biometric payment setup</h2>
-              <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">
-                {!consentActive
-                  ? 'Not started. Every payment requires recorded biometric consent plus enrolled face and palm templates.'
-                  : setupComplete
-                    ? 'Complete. Each payment still verifies your face, then an open palm, then a confirmation gesture before the server processes it once.'
-                    : `Incomplete — ${!faceEnrolled ? 'no face template enrolled' : 'no palm template enrolled'}. Payments stay blocked until both templates are enrolled.`}
-              </p>
-            </div>
-          </div>
-          <Link href="/enroll-face" className={setupComplete ? secondaryButtonClass : primaryButtonClass}>
-            {!consentActive ? 'Start biometric setup' : setupComplete ? 'Replace or self-check templates' : 'Complete setup'}
-          </Link>
-        </div>
-        <p className="mt-3 text-xs leading-5 text-muted">
-          Manage or delete templates in Profile. Face and palm captures stay in your browser; only numeric templates are
-          sent to the server. Palm verification uses hand-landmark geometry, not palmprint or palm-vein recognition, and
-          the blink cue is a visual capture cue only.
-        </p>
-      </Card>
-    </div>
+    </motion.div>
   );
 }
 
-function WalletTab({ wallet, onNavigate }: { wallet: Wallet | null; onNavigate: (tab: TabId) => void }) {
-  return (
-    <div className="space-y-6">
-      <PageIntro
-        eyebrow="Wallet"
-        title="Simulated FPC wallet"
-        description="Your balance is held in a demonstration ledger. FPC cannot be bought, sold, withdrawn, or exchanged for anything."
-      />
-
-      {!wallet ? (
-        <Alert tone="warning">
-          Your wallet could not be loaded. Refresh the page or try again shortly. No payment can be made without a
-          wallet.
-        </Alert>
-      ) : (
-        <>
-          <Card className="border-brand/20">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">Demo balance</p>
-            <p className="mt-2 text-4xl font-extrabold tracking-tight text-ink tabular-nums sm:text-5xl">
-              {formatFpc(wallet.balance)}
-            </p>
-            <p className="mt-2 text-xs text-muted">
-              Simulated FPC — no cash value · as of {formatDateTime(wallet.updated_at)}
-            </p>
-            <div className="mt-5 flex flex-wrap gap-3">
-              <button type="button" onClick={() => onNavigate('pay')} className={primaryButtonClass}>
-                <SendIcon className="h-4 w-4" />
-                Pay someone
-              </button>
-              <button type="button" onClick={() => onNavigate('receive')} className={secondaryButtonClass}>
-                <QrIcon className="h-4 w-4" />
-                Receive / QR
-              </button>
-              <button type="button" onClick={() => onNavigate('activity')} className={secondaryButtonClass}>
-                View activity
-              </button>
-            </div>
-          </Card>
-
-          <div className="grid gap-5 sm:grid-cols-2">
-            <StatCard
-              label="Total received"
-              value={formatFpc(wallet.total_earned)}
-              hint="Credits recorded in this demo, including the starting balance."
-              tone="teal"
-            />
-            <StatCard
-              label="Total sent"
-              value={formatFpc(wallet.total_spent)}
-              hint="Debits recorded from completed payments."
-              tone="brand"
-            />
-          </div>
-
-          <Card>
-            <h3 className="text-sm font-bold text-ink">About simulated FPC</h3>
-            <ul className="mt-2 space-y-1.5 text-sm leading-6 text-muted">
-              <li>• New accounts start with {formatFpc(STARTING_BALANCE)} of simulated FPC.</li>
-              <li>• There are no deposits, top-ups, cash-outs, bank links, cards, or UPI connections.</li>
-              <li>• Every payment writes one debit and one credit entry together, or nothing at all.</li>
-              <li>• Wallet opened {formatDateTime(wallet.created_at)}.</li>
-            </ul>
-          </Card>
-        </>
-      )}
-    </div>
-  );
-}
-
-export default function CustomerDashboardPage() {
+function CustomerDashboardContent() {
   const { me, loading, error, refresh, signOut } = useMe('customer');
+  const { toast } = useToast();
   const [tab, setTab] = useState<TabId>('home');
+  const [payView, setPayView] = useState<PaySubView>('send');
+  const [activityView, setActivityView] = useState<ActivitySubView>('history');
+  const [profileView, setProfileView] = useState<ProfileSubView>('profile');
   const [activityVersion, setActivityVersion] = useState(0);
   const [initialRecipientId, setInitialRecipientId] = useState('');
+  const [initialRecipientNonce, setInitialRecipientNonce] = useState(0);
+  const [scanRequestToken, setScanRequestToken] = useState(0);
+  const [unreadAlerts, setUnreadAlerts] = useState(0);
+  const previousTabRef = useRef<TabId>('home');
 
-  // Allow deep links such as /customer/dashboard?tab=activity or ?to=FP-… after
-  // a payment, notification, or receive-link redirect.
+  // Navigating away from a dashboard tab (including leaving Home) always re-masks balances.
+  useEffect(() => {
+    if (previousTabRef.current === tab) return;
+    previousTabRef.current = tab;
+    window.dispatchEvent(new Event('facepay:privacy-hide'));
+  }, [tab]);
+
+  useEffect(() => {
+    const onAlerts = (event: Event) => {
+      const detail = (event as CustomEvent<{ count?: number }>).detail;
+      setUnreadAlerts(typeof detail?.count === 'number' ? Math.max(0, detail.count) : 0);
+    };
+    window.addEventListener('facepay:alerts-unread', onAlerts);
+    return () => window.removeEventListener('facepay:alerts-unread', onAlerts);
+  }, []);
+
+  // Preserve all existing deep links and map legacy 10-tab URLs cleanly.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const requested = params.get('tab');
-    if (requested && TABS.some((item) => item.id === requested)) {
-      setTab(requested as TabId);
+    if (requested === 'home' || requested === 'wallet') {
+      setTab('home');
+    } else if (requested === 'pay') {
+      setTab('pay');
+      setPayView('send');
+    } else if (requested === 'receive') {
+      setTab('pay');
+      setPayView('receive');
+    } else if (requested === 'activity') {
+      setTab('activity');
+      setActivityView('history');
+    } else if (requested === 'insights') {
+      setTab('activity');
+      setActivityView('insights');
+    } else if (requested === 'profile') {
+      setTab('profile');
+      setProfileView('profile');
+    } else if (requested === 'security') {
+      setTab('profile');
+      setProfileView('security');
+    } else if (requested === 'alerts') {
+      setTab('profile');
+      setProfileView('alerts');
+    } else if (requested === 'help') {
+      setTab('help');
     }
+
     const to = params.get('to');
     if (to) {
       setInitialRecipientId(to);
+      setPayView('send');
       setTab('pay');
     }
   }, []);
@@ -360,15 +234,39 @@ export default function CustomerDashboardPage() {
   const handleSettled = useCallback(() => {
     void refresh();
     setActivityVersion((version) => version + 1);
-  }, [refresh]);
+    toast('Wallet & activity updated.', 'success');
+  }, [refresh, toast]);
+
+  const handlePickRecipient = useCallback((facepayId: string) => {
+    setInitialRecipientId(facepayId);
+    setInitialRecipientNonce((nonce) => nonce + 1);
+    setPayView('send');
+    setTab('pay');
+  }, []);
+
+  const handleOpenScan = useCallback(() => {
+    setPayView('send');
+    setTab('pay');
+    setScanRequestToken((token) => token + 1);
+  }, []);
+
+  const handleLegacyNavigate = useCallback((next: string) => {
+    if (next === 'home' || next === 'wallet') setTab('home');
+    else if (next === 'pay') { setPayView('send'); setTab('pay'); }
+    else if (next === 'receive') { setPayView('receive'); setTab('pay'); }
+    else if (next === 'activity') { setActivityView('history'); setTab('activity'); }
+    else if (next === 'insights') { setActivityView('insights'); setTab('activity'); }
+    else if (next === 'profile') { setProfileView('profile'); setTab('profile'); }
+    else if (next === 'security') { setProfileView('security'); setTab('profile'); }
+    else if (next === 'alerts') { setProfileView('alerts'); setTab('profile'); }
+    else if (next === 'help') setTab('help');
+  }, []);
 
   if (loading) {
     return (
       <>
         <BrandHeader roleLabel="Customer" />
-        <main id="main-content" className="flex flex-1 items-center justify-center px-4 py-16 text-muted">
-          <p role="status">Loading your dashboard…</p>
-        </main>
+        <SkeletonDashboard />
       </>
     );
   }
@@ -403,48 +301,149 @@ export default function CustomerDashboardPage() {
       role="customer"
       tabs={TABS}
       active={tab}
-      onSelect={setTab}
+      onSelect={(next) => {
+        setTab(next);
+        if (next === 'pay' && !initialRecipientId) setPayView('send');
+      }}
       onSignOut={signOut}
       helpHref="/help"
+      customerHeader={{
+        name: me.profile.full_name,
+        initials: initialsOf(me.profile.full_name),
+        greeting: greetingForNow(),
+        unreadAlerts,
+        onOpenAlerts: () => {
+          setProfileView('alerts');
+          setTab('profile');
+        },
+        onOpenProfile: () => {
+          setProfileView('profile');
+          setTab('profile');
+        },
+      }}
     >
-      {tab === 'home' && <HomeTab me={me} onNavigate={setTab} refreshToken={activityVersion} />}
-      {tab === 'wallet' && <WalletTab wallet={me.wallet} onNavigate={setTab} />}
+      {tab === 'home' && (
+        <HomeTab
+          me={me}
+          onNavigate={setTab}
+          onOpenReceive={() => {
+            setPayView('receive');
+            setTab('pay');
+          }}
+          onOpenScan={handleOpenScan}
+          onPickRecipient={handlePickRecipient}
+          refreshToken={activityVersion}
+        />
+      )}
+
       {/* Pay tab stays mounted so an in-progress review is not lost when switching tabs.
           The active flag unmounts camera scanners so no camera remains on in the background. */}
-      <div className={tab === 'pay' ? '' : 'hidden'}>
-        <PayTab
-          active={tab === 'pay'}
-          profile={me.profile}
-          wallet={me.wallet}
-          onSettled={handleSettled}
-          onViewActivity={() => setTab('activity')}
-          initialRecipientId={initialRecipientId}
+      <div className={tab === 'pay' ? 'space-y-5' : 'hidden'}>
+        <SlidingTabs
+          layoutId="pay-sub-tabs"
+          label="Payment mode"
+          value={payView}
+          onChange={setPayView}
+          options={[
+            { id: 'send', label: 'Send FPC' },
+            { id: 'receive', label: 'Receive / QR' },
+          ]}
         />
-      </div>
-      {tab === 'receive' && <ReceiveTab profile={me.profile} />}
-      {tab === 'activity' && (
-        <div className="space-y-5">
-          <PageIntro
-            eyebrow="Activity"
-            title="Transaction history"
-            description="Completed and pending payments where you are the payer or recipient. Search and filter your records, then expand a receipt for details."
+        <div className={payView === 'send' ? '' : 'hidden'}>
+          <PayTab
+            active={tab === 'pay' && payView === 'send'}
+            profile={me.profile}
+            wallet={me.wallet}
+            onSettled={handleSettled}
+            onViewActivity={() => {
+              setActivityView('history');
+              setTab('activity');
+            }}
+            initialRecipientId={initialRecipientId}
+            initialRecipientNonce={initialRecipientNonce}
+            scanRequestToken={scanRequestToken}
           />
-          <Card>
-            <TransactionList refreshToken={activityVersion} limit={50} />
-          </Card>
         </div>
+        {payView === 'receive' && <ReceiveTab profile={me.profile} />}
+      </div>
+
+      {tab === 'activity' && (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.25 }}
+          className="space-y-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <PageIntro
+              eyebrow="Activity"
+              title="Transaction history"
+              description="Search, filter, and inspect receipts for your account."
+            />
+            <SlidingTabs
+              layoutId="activity-sub-tabs"
+              label="Activity view"
+              value={activityView}
+              onChange={setActivityView}
+              options={[
+                { id: 'history', label: 'Transactions' },
+                { id: 'insights', label: 'Insights' },
+              ]}
+            />
+          </div>
+          {activityView === 'history' ? (
+            <Card>
+              <TransactionList refreshToken={activityVersion} limit={50} />
+            </Card>
+          ) : (
+            <InsightsTab refreshToken={activityVersion} />
+          )}
+        </motion.div>
       )}
-      {tab === 'insights' && <InsightsTab refreshToken={activityVersion} />}
-      {tab === 'alerts' && <AlertsTab profile={me.profile} refreshToken={activityVersion} />}
-      {tab === 'profile' && <ProfileTab profile={me.profile} refresh={refresh} signOut={signOut} />}
-      {tab === 'security' && (
-        <SecurityTab
-          me={me}
-          onNavigate={(next) => setTab(next)}
-          signOut={signOut}
-        />
+
+      {tab === 'profile' && (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.25 }}
+          className="space-y-5"
+        >
+          <SlidingTabs
+            layoutId="profile-sub-tabs"
+            label="Profile and security sections"
+            value={profileView}
+            onChange={setProfileView}
+            options={[
+              { id: 'profile', label: 'Profile & Biometrics' },
+              { id: 'security', label: 'Security' },
+              { id: 'alerts', label: 'Alerts' },
+            ]}
+          />
+          {profileView === 'profile' && (
+            <ProfileTab profile={me.profile} refresh={refresh} signOut={signOut} />
+          )}
+          {profileView === 'security' && (
+            <SecurityTab
+              me={me}
+              onNavigate={(next) => handleLegacyNavigate(next)}
+              signOut={signOut}
+            />
+          )}
+          {profileView === 'alerts' && (
+            <AlertsTab profile={me.profile} refreshToken={activityVersion} />
+          )}
+        </motion.div>
       )}
-      {tab === 'help' && <HelpTab me={me} onNavigate={(next) => setTab(next)} />}
+
+      {tab === 'help' && <HelpTab me={me} onNavigate={(next) => handleLegacyNavigate(next)} />}
     </AppShell>
+  );
+}
+
+export default function CustomerDashboardPage() {
+  return (
+    <CustomerExperienceGate experience="mobile">
+      <CustomerDashboardContent />
+    </CustomerExperienceGate>
   );
 }
